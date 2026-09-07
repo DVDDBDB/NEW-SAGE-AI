@@ -27,6 +27,7 @@ from models import (
     Meeting,
     Note,
     Review,
+    Task,
     User,
     new_id,
     now_utc,
@@ -44,10 +45,13 @@ router = APIRouter(tags=["ai"])
 def _ai_error(e: Exception) -> HTTPException:
     if isinstance(e, ai.AIConfigError):
         return HTTPException(503, "AI is not configured. Add a Gemini API key in Admin → Gemini to enable this.")
-    if isinstance(e, ai.AICallError):
-        return HTTPException(502, f"Sage AI could not complete this request. {e}")
     if isinstance(e, EntitlementError):
         return HTTPException(e.code, e.message)
+    if isinstance(e, ai.AICallError):
+        msg = str(e)
+        if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "RateLimit" in msg or "quota" in msg.lower():
+            return HTTPException(429, "Sage AI is rate-limited on your current Gemini plan. Please wait a moment and try again.")
+        return HTTPException(502, f"Sage AI could not complete this request. {e}")
     return HTTPException(500, str(e))
 
 
@@ -314,6 +318,34 @@ async def update_meeting(item_id: str, body: dict, user: User = Depends(current_
 async def delete_meeting(item_id: str, user: User = Depends(current_user)):
     await meetings.update_one({"_id": item_id, "owner_id": user.id}, {"$set": {"deleted_at": now_utc()}})
     return {"ok": True}
+
+
+@router.post("/meetings/{item_id}/create-followups")
+async def meeting_followups(item_id: str, user: User = Depends(current_user)):
+    doc = await meetings.find_one({"_id": item_id, "owner_id": user.id, "deleted_at": None})
+    if not doc:
+        raise HTTPException(404, "Not found")
+    created = 0
+    for a in doc.get("action_items", []) or []:
+        title = (a.get("title") or "").strip()
+        if not title:
+            continue
+        # Idempotent: skip if this meeting already produced a task with this title.
+        exists = await tasks.find_one({
+            "owner_id": user.id, "deleted_at": None, "source": "meeting",
+            "title": title, "project_id": doc.get("project_id"),
+        })
+        if exists:
+            continue
+        t = Task(
+            owner_id=user.id, title=title, project_id=doc.get("project_id"),
+            due_at=parse_dt(a.get("due_at")),
+            people=[a["assignee"]] if a.get("assignee") else [],
+            description=f"From meeting: {doc.get('title', '')}", source="meeting",
+        )
+        await tasks.insert_one(t.to_mongo())
+        created += 1
+    return {"created": created}
 
 
 @router.post("/meetings/{item_id}/transcribe")

@@ -42,6 +42,7 @@ function RootNavigator() {
     >
       <Stack.Screen name="record" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
       <Stack.Screen name="search" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
+      <Stack.Screen name="compose" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
       <Stack.Screen name="meeting-record" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
       <Stack.Screen name="document-scan" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
     </Stack>

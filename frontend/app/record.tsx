@@ -1,13 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { AudioModule, RecordingPresets, useAudioRecorder } from "expo-audio";
+import { RecordingPresets, useAudioRecorder } from "expo-audio";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, ApiError } from "@/src/api";
+import { ensureRecordingReady, readAudioAsBase64 } from "@/src/audio";
 import { calendarLabel } from "@/src/format";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { Badge, Body, Button, Input, Muted } from "@/src/ui/kit";
@@ -49,42 +50,13 @@ export default function Record() {
   }, []);
 
   const ensureMic = async (): Promise<boolean> => {
-    try {
-      const perm = await AudioModule.getRecordingPermissionsAsync();
-      if (perm.granted) return true;
-      if (perm.canAskAgain) {
-        const req = await AudioModule.requestRecordingPermissionsAsync();
-        if (req.granted) return true;
-        if (!req.canAskAgain) {
-          toast.show("Enable microphone in Settings to use voice", "error");
-          Linking.openSettings().catch(() => {});
-        }
-        return false;
-      }
-      toast.show("Microphone is blocked. Open Settings to allow it.", "error");
-      Linking.openSettings().catch(() => {});
-      return false;
-    } catch {
+    const ready = await ensureRecordingReady();
+    if (!ready.ok) {
+      toast.show(ready.blocked ? "Microphone is blocked. Enable it in Settings." : "Microphone permission is needed to record", "error");
       return false;
     }
+    return true;
   };
-
-  const toBase64 = async (uri: string): Promise<string> =>
-    new Promise(async (resolve, reject) => {
-      try {
-        const res = await fetch(uri);
-        const blob = await res.blob();
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const dataUrl = reader.result as string;
-          resolve(dataUrl.split(",")[1] ?? "");
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      } catch (e) {
-        reject(e);
-      }
-    });
 
   const startRecording = async () => {
     const ok = await ensureMic();
@@ -102,20 +74,27 @@ export default function Record() {
 
   const stopRecording = async () => {
     setRecording(false);
+    setTranscribing(true);
     try {
       await recorder.stop();
       const uri = recorder.uri;
-      if (!uri) return;
+      if (!uri) {
+        toast.show("No audio was captured. Please try again.", "error");
+        return;
+      }
       const seconds = Math.round((Date.now() - startedAt.current) / 1000);
-      setTranscribing(true);
-      const b64 = await toBase64(uri);
+      const { base64, mime } = await readAudioAsBase64(uri);
+      if (!base64) {
+        toast.show("No audio was captured. Please try again.", "error");
+        return;
+      }
       const res = await api.post<{ transcript: string }>("/ai/transcribe", {
-        audio_base64: b64,
-        mime_type: "audio/m4a",
+        audio_base64: base64,
+        mime_type: mime,
         duration_seconds: seconds,
       });
       setText(res.transcript || "");
-      if (!res.transcript) toast.show("No speech detected", "info");
+      if (!res.transcript) toast.show("No speech detected — try speaking a bit longer.", "info");
     } catch (e) {
       toast.show(e instanceof ApiError ? e.message : "Transcription unavailable", "error");
     } finally {

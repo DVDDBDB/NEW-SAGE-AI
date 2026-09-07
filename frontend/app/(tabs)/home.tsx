@@ -29,6 +29,7 @@ const QUICK: { label: string; icon: IoniconName; href: string }[] = [
   { label: "Scan Document", icon: "scan", href: "/document-scan" },
   { label: "Add Task", icon: "checkbox", href: "/add-item?type=task" },
   { label: "Add Event", icon: "calendar", href: "/add-item?type=event" },
+  { label: "Send Message", icon: "send", href: "/compose" },
 ];
 
 export default function Home() {

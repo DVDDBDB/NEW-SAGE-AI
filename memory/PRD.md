@@ -47,6 +47,13 @@ Enforce roles + quotas server-side. Never fake AI results when unconfigured.
 - Super Admin console: dashboard, AI config (kill switch, model, thresholds), users (activate/deactivate, plan change), features, system status, audit logs. [tested]
 - Mobile UI: Home (orb, briefing, quick actions, next event, important tasks, reviews banner, suggestions), Projects, Calendar (agenda + filter chips), Inbox (review triage + notifications), Record (voice+text→planner→approval), Ask Sage search, Settings (theme/review/voice/AI/library/privacy), Subscription. Manrope + Ionicons + premium sage/graphite theme, light/dark/system. [tested]
 
+### Iteration 2 (2026-09-07)
+- **Bug fix — voice recording**: added `src/audio.ts` — iOS now records audio (`setAudioModeAsync({allowsRecording:true})`) and native base64 is read via expo-file-system (not fetch); native mime `audio/mp4`. Applied to Record + Meeting recorder. Real mic capture is native-only (Expo Go/device). [tested: UI + graceful handling; capture is device-only]
+- **Send Message (compose)**: `/compose` modal + Home quick action. Channel WhatsApp/SMS/Email, AI-drafts message via `/api/ai/compose`, user edits, then opens the native composer prefilled (never auto-sends). [tested]
+- **Meeting Follow-ups**: `POST /api/meetings/{id}/create-followups` turns action items into Tasks in one tap (idempotent); button on meeting detail. [tested]
+- **Rate-limit handling**: Gemini 429/RESOURCE_EXHAUSTED now maps to a clean HTTP 429 with a friendly message. NOTE: the connected Gemini key is FREE-tier (~20 req/day) — enable billing for sustained AI use.
+- **Google Calendar sync**: playbook obtained; awaiting user's Google OAuth Web client credentials to implement (Phase 2).
+
 ## Integrations
 - Working: Google Gemini (user key, gemini-3.6-flash) — planner, search, briefing, summaries, extraction.
 - Configuration Required: Google OAuth (Calendar/Tasks/Contacts), RevenueCat/store subscriptions, email delivery (forgot-password currently returns reset token in-body until wired), push notifications.

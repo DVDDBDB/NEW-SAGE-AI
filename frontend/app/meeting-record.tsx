@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { AudioModule, RecordingPresets, useAudioRecorder } from "expo-audio";
+import { RecordingPresets, useAudioRecorder } from "expo-audio";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, ApiError } from "@/src/api";
+import { ensureRecordingReady, readAudioAsBase64 } from "@/src/audio";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { Button, Input, Muted } from "@/src/ui/kit";
 import { Icon } from "@/src/ui/icon";
@@ -33,12 +34,9 @@ export default function MeetingRecord() {
   useEffect(() => () => { if (timer.current) clearInterval(timer.current); }, []);
 
   const ensureMic = async () => {
-    const perm = await AudioModule.getRecordingPermissionsAsync();
-    if (perm.granted) return true;
-    const req = perm.canAskAgain ? await AudioModule.requestRecordingPermissionsAsync() : perm;
-    if (!req.granted) {
-      toast.show("Enable microphone in Settings", "error");
-      Linking.openSettings().catch(() => {});
+    const ready = await ensureRecordingReady();
+    if (!ready.ok) {
+      toast.show(ready.blocked ? "Microphone is blocked. Enable it in Settings." : "Microphone permission is needed", "error");
       return false;
     }
     return true;
@@ -59,23 +57,12 @@ export default function MeetingRecord() {
     }
   };
 
-  const toBase64 = async (uri: string): Promise<string> =>
-    new Promise(async (resolve, reject) => {
-      try {
-        const blob = await (await fetch(uri)).blob();
-        const reader = new FileReader();
-        reader.onloadend = () => resolve((reader.result as string).split(",")[1] ?? "");
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      } catch (e) { reject(e); }
-    });
-
-  const finalize = async (audioB64: string | null, dur: number) => {
+  const finalize = async (audioB64: string | null, mime: string, dur: number) => {
     setProcessing(true);
     try {
       const meeting = await api.post<any>("/meetings", { title });
       const body: any = { duration_seconds: dur };
-      if (audioB64) { body.audio_base64 = audioB64; body.mime_type = "audio/m4a"; }
+      if (audioB64) { body.audio_base64 = audioB64; body.mime_type = mime; }
       else if (transcript.trim()) { body.transcript = transcript.trim(); }
       await api.post(`/meetings/${meeting.id}/transcribe`, body);
       qc.invalidateQueries({ queryKey: ["meetings"] });
@@ -94,8 +81,9 @@ export default function MeetingRecord() {
       await recorder.stop();
       const uri = recorder.uri;
       if (!uri) return toast.show("No audio captured", "error");
-      const b64 = await toBase64(uri);
-      finalize(b64, dur);
+      const { base64, mime } = await readAudioAsBase64(uri);
+      if (!base64) return toast.show("No audio captured", "error");
+      finalize(base64, mime, dur);
     } catch {
       toast.show("Could not finish recording", "error");
     }
@@ -103,7 +91,7 @@ export default function MeetingRecord() {
 
   const finishTranscript = () => {
     if (!transcript.trim()) return toast.show("Paste a transcript or record audio", "error");
-    finalize(null, 0);
+    finalize(null, "", 0);
   };
 
   const mmss = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;

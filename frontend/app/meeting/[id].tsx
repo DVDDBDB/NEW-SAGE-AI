@@ -1,13 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 
 import { api } from "@/src/api";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
-import { Badge, Body, Card, Muted } from "@/src/ui/kit";
+import { Badge, Body, Button, Card, Muted } from "@/src/ui/kit";
 import { Icon, type IoniconName } from "@/src/ui/icon";
 import { ScreenHeader } from "@/src/ui/screen";
+import { useToast } from "@/src/ui/toast";
 
 function ListBlock({ icon, title, items }: { icon: IoniconName; title: string; items: string[] }) {
   const s = useStyles();
@@ -37,11 +38,23 @@ export default function MeetingDetail() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [showTranscript, setShowTranscript] = useState(false);
+  const toast = useToast();
+  const qc = useQueryClient();
 
   const { data } = useQuery<any>({
     queryKey: ["meeting", id],
     queryFn: () => api.get(`/meetings/${id}`),
     refetchInterval: (q) => (q.state.data?.status === "processing" ? 3000 : false),
+  });
+
+  const followups = useMutation({
+    mutationFn: () => api.post<{ created: number }>(`/meetings/${id}/create-followups`),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["home"] });
+      toast.show(res.created ? `Added ${res.created} task(s)` : "No action items to add", res.created ? "success" : "info");
+    },
+    onError: (e: any) => toast.show(e?.message ?? "Failed", "error"),
   });
 
   return (
@@ -87,6 +100,15 @@ export default function MeetingDetail() {
                     </View>
                   ))}
                 </View>
+                <Button
+                  testID="meeting-create-followups"
+                  title="Add all as tasks"
+                  icon="add-circle"
+                  variant="secondary"
+                  onPress={() => followups.mutate()}
+                  loading={followups.isPending}
+                  style={{ marginTop: spacing.md }}
+                />
               </Card>
             ) : null}
             {data.transcript ? (
