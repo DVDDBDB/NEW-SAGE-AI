@@ -1,28 +1,46 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { RecordingPresets, useAudioRecorder } from "expo-audio";
+import { RecordingPresets, useAudioRecorder, useAudioRecorderState } from "expo-audio";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, ApiError } from "@/src/api";
 import { ensureRecordingReady, readAudioAsBase64 } from "@/src/audio";
-import { calendarLabel } from "@/src/format";
+import { useAuth } from "@/src/auth";
+import { calendarLabel, quickWhen } from "@/src/format";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { Badge, Body, Button, Input, Muted } from "@/src/ui/kit";
 import { Icon, type IoniconName } from "@/src/ui/icon";
 import { VoiceOrb } from "@/src/ui/orb";
 import { useToast } from "@/src/ui/toast";
 
-const EXAMPLES = [
-  "Remind me to call Pranali tomorrow at 5pm",
-  "Schedule a Grow Hospital meeting Friday at 3pm",
-  "Add task pay electricity bill, high priority",
-];
+type Phase = "listening" | "processing" | "results";
 
-const KIND_ICON: Record<string, IoniconName> = { task: "checkbox", event: "calendar", reminder: "alarm" };
+const KIND_ICON: Record<string, IoniconName> = {
+  task: "checkbox", event: "calendar", reminder: "alarm", note: "create", project: "albums",
+};
+const ACTION_META: Record<string, { icon: IoniconName; label: string }> = {
+  search: { icon: "search", label: "Search" },
+  whatsapp: { icon: "logo-whatsapp", label: "WhatsApp" },
+  email: { icon: "mail", label: "Email" },
+  call: { icon: "call", label: "Call" },
+  music: { icon: "musical-notes", label: "Play music" },
+  complete_task: { icon: "checkmark-done", label: "Complete task" },
+  modify_task: { icon: "create", label: "Modify task" },
+  reschedule_event: { icon: "calendar", label: "Reschedule" },
+};
+const SENS: Record<string, number> = { fast: 900, normal: 1500, relaxed: 2600 };
+const WHENS: { key: Parameters<typeof quickWhen>[0]; label: string }[] = [
+  { key: "in_2_hours", label: "In 2h" },
+  { key: "today_evening", label: "Today 6pm" },
+  { key: "tomorrow_morning", label: "Tmrw 9am" },
+  { key: "tomorrow_evening", label: "Tmrw 6pm" },
+  { key: "next_week", label: "Next week" },
+];
+const PRIORITIES = ["low", "medium", "high", "urgent"];
 
 export default function Record() {
   const s = useStyles();
@@ -31,216 +49,343 @@ export default function Record() {
   const router = useRouter();
   const toast = useToast();
   const qc = useQueryClient();
+  const { user } = useAuth();
 
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const [recording, setRecording] = useState(false);
+  const settings = user?.settings ?? {};
+  const autoStop = settings.auto_stop !== false;
+  const silenceMs = SENS[settings.auto_stop_sensitivity as string] ?? SENS.normal;
+
+  const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
+  const state = useAudioRecorderState(recorder, 150);
+
+  const [phase, setPhase] = useState<Phase>("listening");
   const [text, setText] = useState("");
-  const [planning, setPlanning] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
-  const [summary, setSummary] = useState<string | null>(null);
-  const [reviews, setReviews] = useState<any[] | null>(null);
-  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [summary, setSummary] = useState("");
+  const [reviews, setReviews] = useState<any[]>([]);
+  const [actions, setActions] = useState<any[]>([]);
+  const [edits, setEdits] = useState<Record<string, any>>({});
   const startedAt = useRef(0);
+  const hasSpoken = useRef(false);
+  const lastLoud = useRef(0);
+  const stopping = useRef(false);
+  const phaseRef = useRef<Phase>("listening");
+  phaseRef.current = phase;
 
+  const { data: projects } = useQuery<any[]>({ queryKey: ["projects"], queryFn: () => api.get("/projects") });
+
+  // Auto-start listening on open.
   useEffect(() => {
-    return () => {
-      if (recording) recorder.stop().catch(() => {});
-    };
+    startListening();
+    return () => { recorder.stop().catch(() => {}); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const ensureMic = async (): Promise<boolean> => {
+  // Voice-activity auto-stop.
+  useEffect(() => {
+    if (phaseRef.current !== "listening" || !autoStop) return;
+    const m = state.metering ?? -60;
+    const dur = state.durationMillis ?? 0;
+    const now = Date.now();
+    if (m > -30) { hasSpoken.current = true; lastLoud.current = now; }
+    if (hasSpoken.current && dur > 900 && now - lastLoud.current > silenceMs) finishListening();
+    else if (dur > 25000) finishListening();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.metering, state.durationMillis]);
+
+  const startListening = async () => {
+    stopping.current = false;
+    hasSpoken.current = false;
+    lastLoud.current = Date.now();
     const ready = await ensureRecordingReady();
     if (!ready.ok) {
-      toast.show(ready.blocked ? "Microphone is blocked. Enable it in Settings." : "Microphone permission is needed to record", "error");
-      return false;
+      toast.show(ready.blocked ? "Microphone is blocked. Enable it in Settings." : "Type your command below", "info");
+      return;
     }
-    return true;
-  };
-
-  const startRecording = async () => {
-    const ok = await ensureMic();
-    if (!ok) return;
     try {
       await recorder.prepareToRecordAsync();
       recorder.record();
       startedAt.current = Date.now();
-      setRecording(true);
+      setPhase("listening");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
     } catch {
-      toast.show("Could not start recording", "error");
+      toast.show("Type your command below", "info");
     }
   };
 
-  const stopRecording = async () => {
-    setRecording(false);
-    setTranscribing(true);
+  const finishListening = async () => {
+    if (stopping.current) return;
+    stopping.current = true;
+    setPhase("processing");
     try {
       await recorder.stop();
       const uri = recorder.uri;
-      if (!uri) {
-        toast.show("No audio was captured. Please try again.", "error");
-        return;
-      }
+      if (!uri) return process("");
       const seconds = Math.round((Date.now() - startedAt.current) / 1000);
       const { base64, mime } = await readAudioAsBase64(uri);
-      if (!base64) {
-        toast.show("No audio was captured. Please try again.", "error");
-        return;
-      }
+      if (!base64) return process("");
       const res = await api.post<{ transcript: string }>("/ai/transcribe", {
-        audio_base64: base64,
-        mime_type: mime,
-        duration_seconds: seconds,
+        audio_base64: base64, mime_type: mime, duration_seconds: seconds,
       });
-      setText(res.transcript || "");
-      if (!res.transcript) toast.show("No speech detected — try speaking a bit longer.", "info");
+      process(res.transcript || "");
     } catch (e) {
-      toast.show(e instanceof ApiError ? e.message : "Transcription unavailable", "error");
-    } finally {
-      setTranscribing(false);
+      toast.show(e instanceof ApiError ? e.message : "Couldn't transcribe — type instead", "error");
+      setPhase("listening");
+      stopping.current = false;
     }
   };
 
-  const onOrbPress = () => {
-    if (transcribing || planning) return;
-    recording ? stopRecording() : startRecording();
-  };
-
-  const runPlan = async () => {
-    if (!text.trim()) return toast.show("Type or speak a command first", "error");
-    setPlanning(true);
+  const process = async (spoken: string) => {
+    const command = (spoken || text).trim();
+    if (!command) {
+      toast.show("No command detected — please type it", "info");
+      setPhase("listening");
+      stopping.current = false;
+      return;
+    }
+    setText(command);
+    setPhase("processing");
     try {
-      const res = await api.post<{ summary: string; reviews: any[] }>("/ai/plan", { text: text.trim() });
-      setSummary(res.summary);
-      setReviews(res.reviews);
-      const sel: Record<string, boolean> = {};
-      res.reviews.forEach((r) => (sel[r.id] = true));
-      setSelected(sel);
-      if (res.reviews.length === 0) toast.show("Sage didn't find any actions", "info");
+      const res = await api.post<{ summary: string; reviews: any[]; actions: any[] }>("/ai/plan", { text: command });
+      setSummary(res.summary || "");
+      setReviews(res.reviews || []);
+      setActions(res.actions || []);
+      setPhase("results");
+      if ((res.reviews?.length ?? 0) === 0 && (res.actions?.length ?? 0) === 0) toast.show("Sage didn't detect an action", "info");
     } catch (e) {
       toast.show(e instanceof ApiError ? e.message : "Sage could not process that", "error");
-    } finally {
-      setPlanning(false);
+      setPhase("listening");
+      stopping.current = false;
     }
   };
 
-  const finalize = async (mode: "all" | "selected" | "reject") => {
-    if (!reviews) return;
-    const pending = reviews.filter((r) => r.status === "PENDING_REVIEW" || r.status === "NEEDS_ATTENTION");
+  const submitTyped = async () => {
+    if (!text.trim()) return;
+    try { await recorder.stop(); } catch { /* ignore */ }
+    process(text);
+  };
+
+  const patch = (id: string, key: string, value: any) => setEdits((c) => ({ ...c, [id]: { ...c[id], [key]: value } }));
+
+  const buildPayload = (r: any) => {
+    const e = edits[r.id] ?? {};
+    const p: any = {};
+    if (e.title != null) p.title = e.title;
+    if (e.priority) p.priority = e.priority;
+    if ("project_id" in e) p.project_id = e.project_id;
+    if (e.whenKey) {
+      const iso = quickWhen(e.whenKey);
+      if (r.kind === "task") p.due_at = iso;
+      else if (r.kind === "event") p.start_at = iso;
+      else p.remind_at = iso;
+    }
+    return p;
+  };
+
+  const approveOne = (r: any) => api.post(`/reviews/${r.id}/approve`, buildPayload(r));
+
+  const finalize = async (mode: "all" | "reject") => {
+    const pending = reviews.filter((r) => r.status !== "APPROVED" && r.status !== "REJECTED");
     try {
       if (mode === "reject") {
         await Promise.all(pending.map((r) => api.post(`/reviews/${r.id}/reject`)));
-        toast.show("Discarded", "info");
       } else {
-        const ids = mode === "all" ? pending.map((r) => r.id) : pending.filter((r) => selected[r.id]).map((r) => r.id);
-        if (ids.length === 0) return toast.show("Select at least one action", "error");
-        await api.post("/reviews/approve-batch", { ids });
-        toast.show(`Added ${ids.length} item(s)`, "success");
+        await Promise.all(pending.map((r) => approveOne(r)));
+        toast.show(`Added ${pending.length} item(s)`, "success");
       }
       qc.invalidateQueries();
-      router.back();
+      setReviews((cur) => cur.map((r) => ({ ...r, status: mode === "all" ? "APPROVED" : "REJECTED" })));
+      if (actions.length === 0) router.back();
     } catch (e) {
       toast.show(e instanceof ApiError ? e.message : "Action failed", "error");
     }
   };
 
+  const executeAction = (a: any) => {
+    const enc = encodeURIComponent;
+    if (a.intent === "search") return router.replace(`/search?q=${enc(a.query || a.title || "")}`);
+    if (a.intent === "whatsapp") return router.push(`/compose?channel=whatsapp&recipient=${enc(a.phone || a.contact || "")}&body=${enc(a.message || "")}`);
+    if (a.intent === "email") return router.push(`/compose?channel=email&recipient=${enc(a.contact || "")}&subject=${enc(a.subject || "")}&body=${enc(a.message || "")}`);
+    if (a.intent === "call") {
+      const phone = String(a.phone || "").replace(/[^\d+]/g, "");
+      if (phone) Linking.openURL(`tel:${phone}`).catch(() => toast.show("Cannot open dialer", "error"));
+      else toast.show(`Add a number for ${a.contact || "this contact"} to place the call`, "info");
+      return;
+    }
+    if (a.intent === "music") {
+      const q = enc(a.music_query || a.title || "");
+      Linking.openURL(`https://music.youtube.com/search?q=${q}`).catch(() => toast.show("Cannot open music", "error"));
+      return;
+    }
+    toast.show("Open the relevant tab to finish this", "info");
+  };
+
   const whenLabel = (p: any) => calendarLabel(p.due_at || p.start_at || p.remind_at);
+  const level = Math.max(0, Math.min(1, ((state.metering ?? -60) + 60) / 45));
 
   return (
     <View style={s.root}>
       <View style={[s.header, { paddingTop: insets.top + spacing.sm }]}>
-        <Text style={s.title}>Ask Sage</Text>
+        <Text style={s.title}>Sage</Text>
         <Pressable testID="record-close" onPress={() => router.back()} hitSlop={10} style={s.close}>
           <Icon name="close" size={22} color={colors.onSurface} />
         </Pressable>
       </View>
 
-      {!reviews ? (
+      {phase !== "results" ? (
         <>
-          <ScrollView contentContainerStyle={{ padding: spacing.lg, alignItems: "center" }} keyboardShouldPersistTaps="handled">
-            <View style={{ paddingVertical: spacing.lg, alignItems: "center", gap: 8 }}>
-              <VoiceOrb testID="record-orb" size={180} active={recording} icon={recording ? "stop" : "mic"} onPress={onOrbPress} />
+          <ScrollView contentContainerStyle={{ padding: spacing.lg, alignItems: "center", flexGrow: 1, justifyContent: "center" }} keyboardShouldPersistTaps="handled">
+            <View style={{ alignItems: "center", gap: 10 }}>
+              <VoiceOrb testID="record-orb" size={190} active={phase === "listening"} icon={phase === "listening" ? "stop" : "sparkles"} onPress={phase === "listening" ? finishListening : undefined} />
               <Text style={s.orbLabel}>
-                {recording ? "Listening… tap to stop" : transcribing ? "Transcribing…" : "Tap to speak, or type below"}
+                {phase === "processing" ? "Understanding your command…" : "Listening… speak now, I'll stop automatically"}
               </Text>
-            </View>
-
-            <View style={{ width: "100%", gap: spacing.md }}>
-              <Input
-                testID="record-text-input"
-                value={text}
-                onChangeText={setText}
-                placeholder="e.g. Schedule a meeting Friday at 3pm and remind me Thursday"
-                multiline
-              />
-              <Muted>Try one of these:</Muted>
-              <View style={{ gap: spacing.sm }}>
-                {EXAMPLES.map((ex) => (
-                  <Pressable key={ex} testID={`example-${ex.slice(0, 6)}`} onPress={() => setText(ex)} style={s.example}>
-                    <Icon name="sparkles-outline" size={15} color={colors.brandPrimary} />
-                    <Text style={s.exampleText}>{ex}</Text>
-                  </Pressable>
-                ))}
-              </View>
+              {phase === "listening" ? (
+                <View style={s.levelTrack}>
+                  <View style={[s.levelFill, { width: `${Math.round(level * 100)}%`, backgroundColor: colors.brandPrimary }]} />
+                </View>
+              ) : null}
             </View>
           </ScrollView>
           <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
-            <View style={[s.footer, { paddingBottom: insets.bottom + spacing.md }]}>
-              <Button testID="record-ask-button" title="Ask Sage" icon="sparkles" onPress={runPlan} loading={planning || transcribing} full />
+            <View style={[s.footer, { paddingBottom: insets.bottom + spacing.md, gap: spacing.sm }]}>
+              <View style={{ flexDirection: "row", gap: spacing.sm, alignItems: "flex-end" }}>
+                <View style={{ flex: 1 }}>
+                  <Input testID="record-text-input" value={text} onChangeText={setText} placeholder="…or type your command" onSubmitEditing={submitTyped} returnKeyType="go" />
+                </View>
+                <Button testID="record-send" title="" icon="arrow-up" onPress={submitTyped} loading={phase === "processing"} style={{ width: 56, paddingHorizontal: 0 }} />
+              </View>
+              {phase === "listening" ? (
+                <Button testID="record-stop" title="Stop & process" variant="secondary" icon="stop" onPress={finishListening} />
+              ) : null}
             </View>
           </KeyboardStickyView>
         </>
       ) : (
         <>
-          <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.md }}>
+          <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.md }} keyboardShouldPersistTaps="handled">
             {summary ? (
               <View style={[s.summary, { backgroundColor: colors.brandTertiary }]}>
                 <Icon name="sparkles" size={16} color={colors.onBrandTertiary} />
                 <Body style={{ flex: 1, color: colors.onBrandTertiary, fontSize: 14 }}>{summary}</Body>
               </View>
             ) : null}
-            <Text style={s.proposedTitle}>Proposed actions ({reviews.length})</Text>
+
+            {reviews.length ? <Text style={s.proposedTitle}>Review & approve ({reviews.length})</Text> : null}
             {reviews.map((r) => {
               const done = r.status === "APPROVED";
-              const isSel = !!selected[r.id];
+              const rejected = r.status === "REJECTED";
+              const e = edits[r.id] ?? {};
+              const expanded = !!e._open;
               return (
-                <Pressable
-                  key={r.id}
-                  testID={`plan-item-${r.id}`}
-                  disabled={done}
-                  onPress={() => setSelected((cur) => ({ ...cur, [r.id]: !cur[r.id] }))}
-                  style={[s.item, { borderColor: isSel && !done ? colors.brandPrimary : colors.border }]}
-                >
-                  <View style={[s.kind, { backgroundColor: colors.surfaceTertiary }]}>
-                    <Icon name={KIND_ICON[r.kind] ?? "sparkles"} size={18} color={colors.brandPrimary} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.itemTitle} numberOfLines={2}>{r.title}</Text>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
-                      <Text style={s.kindTag}>{r.kind}</Text>
-                      {whenLabel(r.payload) ? <Muted style={{ fontSize: 12 }}>· {whenLabel(r.payload)}</Muted> : null}
-                      {r.status === "NEEDS_ATTENTION" ? <Badge label="Needs attention" tone="error" /> : null}
-                      {done ? <Badge label="Added" tone="success" /> : null}
+                <View key={r.id} testID={`plan-item-${r.id}`} style={[s.item, { borderColor: done ? colors.success : r.status === "NEEDS_ATTENTION" ? colors.error : colors.border, opacity: rejected ? 0.5 : 1 }]}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                    <View style={[s.kind, { backgroundColor: colors.surfaceTertiary }]}>
+                      <Icon name={KIND_ICON[r.kind] ?? "sparkles"} size={18} color={colors.brandPrimary} />
                     </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.itemTitle} numberOfLines={2}>{e.title ?? r.title}</Text>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
+                        <Text style={s.kindTag}>{r.kind}</Text>
+                        {whenLabel({ ...r.payload, ...buildPayload(r) }) ? <Muted style={{ fontSize: 12 }}>· {whenLabel({ ...r.payload, ...buildPayload(r) })}</Muted> : null}
+                        {r.status === "NEEDS_ATTENTION" ? <Badge label="Needs attention" tone="error" /> : null}
+                        {done ? <Badge label="Added" tone="success" /> : null}
+                        {rejected ? <Badge label="Rejected" tone="neutral" /> : null}
+                      </View>
+                    </View>
+                    {!done && !rejected ? (
+                      <Pressable testID={`plan-edit-${r.id}`} onPress={() => patch(r.id, "_open", !expanded)} hitSlop={8}>
+                        <Icon name={expanded ? "chevron-up" : "create-outline"} size={20} color={colors.muted} />
+                      </Pressable>
+                    ) : null}
                   </View>
-                  {!done ? (
-                    <Icon name={isSel ? "checkmark-circle" : "ellipse-outline"} size={22} color={isSel ? colors.brandPrimary : colors.muted} />
+
+                  {expanded && !done && !rejected ? (
+                    <View style={{ gap: spacing.sm, marginTop: spacing.md }}>
+                      <Input testID={`edit-title-${r.id}`} label="Title" value={e.title ?? r.title} onChangeText={(v) => patch(r.id, "title", v)} />
+                      {r.kind === "task" ? (
+                        <View style={{ gap: 6 }}>
+                          <Text style={s.fieldLabel}>Priority</Text>
+                          <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                            {PRIORITIES.map((p) => {
+                              const active = (e.priority ?? r.payload?.priority ?? "medium") === p;
+                              return <Chip key={p} label={p} active={active} onPress={() => patch(r.id, "priority", p)} />;
+                            })}
+                          </View>
+                        </View>
+                      ) : null}
+                      <View style={{ gap: 6 }}>
+                        <Text style={s.fieldLabel}>When</Text>
+                        <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                          {WHENS.map((w) => <Chip key={w.key} label={w.label} active={e.whenKey === w.key} onPress={() => patch(r.id, "whenKey", e.whenKey === w.key ? undefined : w.key)} />)}
+                        </View>
+                      </View>
+                      {projects && projects.length ? (
+                        <View style={{ gap: 6 }}>
+                          <Text style={s.fieldLabel}>Project</Text>
+                          <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                            <Chip label="None" active={("project_id" in e ? e.project_id : r.project_id) == null} onPress={() => patch(r.id, "project_id", null)} />
+                            {projects.map((p) => <Chip key={p.id} label={p.name} active={("project_id" in e ? e.project_id : r.project_id) === p.id} onPress={() => patch(r.id, "project_id", p.id)} />)}
+                          </View>
+                        </View>
+                      ) : null}
+                      <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: 4 }}>
+                        <Button testID={`plan-reject-${r.id}`} title="Reject" variant="secondary" onPress={() => api.post(`/reviews/${r.id}/reject`).then(() => setReviews((cur) => cur.map((x) => x.id === r.id ? { ...x, status: "REJECTED" } : x)))} style={{ flex: 1 }} />
+                        <Button testID={`plan-approve-${r.id}`} title="Approve" onPress={() => approveOne(r).then(() => { qc.invalidateQueries(); setReviews((cur) => cur.map((x) => x.id === r.id ? { ...x, status: "APPROVED" } : x)); toast.show("Approved", "success"); })} style={{ flex: 1 }} />
+                      </View>
+                    </View>
                   ) : null}
-                </Pressable>
+                </View>
+              );
+            })}
+
+            {actions.length ? <Text style={s.proposedTitle}>Actions</Text> : null}
+            {actions.map((a) => {
+              const meta = ACTION_META[a.intent] ?? { icon: "flash" as IoniconName, label: a.intent };
+              const label = a.intent === "search" ? `Search: ${a.query || a.title || ""}`
+                : a.intent === "music" ? `Play: ${a.music_query || a.title || ""}`
+                : a.intent === "complete_task" ? (a.done ? `Completed: ${a.title}` : `Not found: ${a.title}`)
+                : `${meta.label}${a.contact ? ` · ${a.contact}` : ""}`;
+              const actionable = ["search", "whatsapp", "email", "call", "music"].includes(a.intent);
+              return (
+                <View key={a.id} testID={`action-${a.intent}`} style={[s.item, { borderColor: colors.border }]}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                    <View style={[s.kind, { backgroundColor: colors.surfaceTertiary }]}>
+                      <Icon name={meta.icon} size={18} color={a.done ? colors.success : colors.brandPrimary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.itemTitle} numberOfLines={2}>{label}</Text>
+                      {a.message ? <Muted numberOfLines={2} style={{ marginTop: 2 }}>{a.message}</Muted> : null}
+                    </View>
+                    {actionable ? (
+                      <Button testID={`action-do-${a.intent}`} title={a.intent === "call" ? "Call" : a.intent === "music" ? "Play" : "Open"} onPress={() => executeAction(a)} style={{ paddingHorizontal: 16, minHeight: 40 }} />
+                    ) : null}
+                  </View>
+                </View>
               );
             })}
           </ScrollView>
           <View style={[s.footer, { paddingBottom: insets.bottom + spacing.md, gap: spacing.sm }]}>
-            <View style={{ flexDirection: "row", gap: spacing.sm }}>
-              <Button testID="plan-reject" title="Discard" variant="secondary" onPress={() => finalize("reject")} style={{ flex: 1 }} />
-              <Button testID="plan-approve-selected" title="Approve selected" variant="secondary" onPress={() => finalize("selected")} style={{ flex: 1.4 }} />
-            </View>
-            <Button testID="plan-approve-all" title="Approve all" icon="checkmark-done" onPress={() => finalize("all")} full />
+            {reviews.some((r) => r.status !== "APPROVED" && r.status !== "REJECTED") ? (
+              <View style={{ flexDirection: "row", gap: spacing.sm }}>
+                <Button testID="plan-reject" title="Discard" variant="secondary" onPress={() => finalize("reject")} style={{ flex: 1 }} />
+                <Button testID="plan-approve-all" title="Approve all" icon="checkmark-done" onPress={() => finalize("all")} style={{ flex: 1.6 }} />
+              </View>
+            ) : (
+              <Button testID="record-done" title="Done" onPress={() => router.back()} full />
+            )}
           </View>
         </>
       )}
     </View>
+  );
+}
+
+function Chip({ label, active, onPress }: { label: string; active?: boolean; onPress?: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable onPress={onPress} style={{ height: 34, paddingHorizontal: 14, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: active ? colors.brandPrimary : colors.surfaceTertiary, borderWidth: 1, borderColor: active ? colors.brandPrimary : colors.border }}>
+      <Text style={{ color: active ? colors.onBrandPrimary : colors.onSurfaceTertiary, fontFamily: fonts.semibold, fontSize: 12.5, textTransform: "capitalize" }}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -249,14 +394,15 @@ const useStyles = makeStyles((colors) => ({
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
   title: { color: colors.onSurface, fontFamily: fonts.bold, fontSize: 22 },
   close: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceTertiary },
-  orbLabel: { color: colors.muted, fontFamily: fonts.medium, fontSize: 14, marginTop: spacing.sm },
-  example: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.surfaceSecondary, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md, padding: spacing.md },
-  exampleText: { flex: 1, color: colors.onSurface, fontFamily: fonts.regular, fontSize: 13.5 },
+  orbLabel: { color: colors.muted, fontFamily: fonts.medium, fontSize: 14, marginTop: spacing.sm, textAlign: "center" },
+  levelTrack: { width: 160, height: 6, borderRadius: 3, backgroundColor: colors.surfaceTertiary, overflow: "hidden", marginTop: spacing.sm },
+  levelFill: { height: 6, borderRadius: 3 },
   footer: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border },
   summary: { flexDirection: "row", gap: 10, padding: spacing.lg, borderRadius: radius.lg },
   proposedTitle: { color: colors.onSurface, fontFamily: fonts.semibold, fontSize: 16, marginTop: spacing.sm },
-  item: { flexDirection: "row", alignItems: "center", gap: 12, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1.5, backgroundColor: colors.surfaceSecondary },
+  item: { padding: spacing.md, borderRadius: radius.lg, borderWidth: 1.5, backgroundColor: colors.surfaceSecondary, flexDirection: "column", gap: 0 },
   kind: { width: 40, height: 40, borderRadius: radius.md, alignItems: "center", justifyContent: "center" },
   itemTitle: { color: colors.onSurface, fontFamily: fonts.semibold, fontSize: 15 },
   kindTag: { color: colors.brandPrimary, fontFamily: fonts.semibold, fontSize: 12, textTransform: "capitalize" },
+  fieldLabel: { color: colors.onSurfaceTertiary, fontFamily: fonts.medium, fontSize: 12.5 },
 }));

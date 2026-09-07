@@ -147,6 +147,18 @@ export default function Settings() {
             })}
           </View>
           <ToggleRow icon="mic-outline" label="Live transcript" value={settings.live_transcript !== false} onValueChange={(v) => patch("live_transcript", v)} />
+          <ToggleRow icon="stop-circle-outline" label="Auto-stop when I pause" value={settings.auto_stop !== false} onValueChange={(v) => patch("auto_stop", v)} />
+          <Muted style={{ marginTop: spacing.sm, marginBottom: 6 }}>Auto-stop sensitivity</Muted>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: spacing.md }}>
+            {["fast", "normal", "relaxed"].map((v) => {
+              const active = (settings.auto_stop_sensitivity ?? "normal") === v;
+              return (
+                <Pressable key={v} testID={`autostop-${v}`} onPress={() => patch("auto_stop_sensitivity", v)} style={[s.chip, active && { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary }]}>
+                  <Text style={[s.chipText, { color: active ? colors.onBrandPrimary : colors.onSurfaceTertiary }]}>{v[0].toUpperCase() + v.slice(1)}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
           <ToggleRow icon="volume-high-outline" label="Voice feedback" value={settings.voice_feedback !== false} onValueChange={(v) => patch("voice_feedback", v)} />
           <ToggleRow icon="phone-portrait-outline" label="Vibration" value={settings.vibration !== false} onValueChange={(v) => patch("vibration", v)} />
         </Section>

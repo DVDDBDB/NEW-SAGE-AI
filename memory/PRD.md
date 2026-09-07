@@ -54,6 +54,16 @@ Enforce roles + quotas server-side. Never fake AI results when unconfigured.
 - **Rate-limit handling**: Gemini 429/RESOURCE_EXHAUSTED now maps to a clean HTTP 429 with a friendly message. NOTE: the connected Gemini key is FREE-tier (~20 req/day) — enable billing for sustained AI use.
 - **Google Calendar sync**: playbook obtained; awaiting user's Google OAuth Web client credentials to implement (Phase 2).
 
+### Iteration 3 (2026-09-07) — Automatic AI assistant upgrade
+- **Unified intent engine** (`/ai/plan`): one recording/typed instruction → MULTIPLE actions. Persisted (task/event/reminder/note/project) → editable review items; immediate (search/whatsapp/email/call/music/complete_task) → action cards. Confidence HIGH/MEDIUM/LOW (LOW → Needs attention). [tested]
+- **No 'Ask Sage' step**: Record screen rewritten to auto listen → (auto-stop on pause via mic metering VAD, sensitivity fast/normal/relaxed) → transcribe → classify → results. Typed fallback auto-submits. Mic capture is native-only. [tested typed path]
+- **Editable approval**: every AI item editable (title/priority/when/project) before Approve; per-item + Approve All / Discard. `/reviews/{id}/approve` accepts edits incl project_id. [tested]
+- **Approval-timer fix**: Inbox shows live "Auto-adds in Xh Ym" countdown from created_at + review duration (backend scheduler already dynamic). [tested]
+- **Actions**: WhatsApp/Email → prefilled compose (never auto-send); Call → tel: (needs spoken number; device-contacts not integrated); Music → YouTube Music search; Search → Ask Sage auto-run; complete_task executed server-side. [tested]
+- **Home Library**: tiles for Tasks/Events/Reminders/Notes/Meetings/Documents/Projects + generic `/library/[type]`. [tested]
+- **Meeting AI**: transcript+summary+decisions+key points+risks+questions+action items + suggested tasks/events/reminders (reviews) + one-tap follow-ups (prior iter). [tested]
+- Deferred (need credentials/large): Google Calendar/Tasks/Contacts sync (OAuth creds), Gmail send, true Gemini live-streaming transcription (native/websocket), Document original-file storage + semantic/vector search (Object Storage), device Contacts resolution for Call/WhatsApp-by-name, AI personalization learning, YouTube Music direct playback control.
+
 ## Integrations
 - Working: Google Gemini (user key, gemini-3.6-flash) — planner, search, briefing, summaries, extraction.
 - Configuration Required: Google OAuth (Calendar/Tasks/Contacts), RevenueCat/store subscriptions, email delivery (forgot-password currently returns reset token in-body until wired), push notifications.
@@ -74,3 +84,9 @@ Enforce roles + quotas server-side. Never fake AI results when unconfigured.
 
 ## Next tasks
 Google Calendar OAuth sync → email provider → RevenueCat → dedicated web/admin layouts.
+
+### Iteration 4 (2026-09-07) — Smart Reminders + Document Storage + Diarized Meetings
+- **Smart Reminders** (`POST /ai/suggest-reminder`): given a task/event title + deadline, Gemini suggests up to 3 well-spaced reminder times BEFORE the deadline (each with label + reason). Backend filters out past/after-deadline suggestions. Wired into Add Task/Event ("Suggest best time" ✨ → tappable suggestion rows → sets reminder_at). [tested]
+- **Document AI & Storage** (Emergent managed Object Storage): new `backend/storage.py` (init/put/get via `EMERGENT_LLM_KEY`), `POST /documents/upload` (multipart image/PDF → stores original in Object Storage → Gemini extraction → Document with storage_path/mime_type/file_name/size + reviews). File served via `GET /files/{path}` (auth via Bearer header OR `?token=` for web `<img>`), owner-scoped (cross-user → 404). Frontend: document-scan now has Camera/Gallery/Files(PDF) upload; new `/document/[id]` detail screen shows stored file + extracted fields + full text; documents list navigates to detail; delete. Files stored even if Gemini is rate-limited (soft ai_error). [tested]
+- **Expanded Meeting AI**: meeting detail now renders the diarized transcript (speaker-labelled segments + timestamps + colored dots + "Diarized" badge) when segments exist, else plain transcript. Decisions/key points/questions/risks/action items already surfaced. [tested]
+- Integrations: added `EMERGENT_LLM_KEY` to backend `.env` for Object Storage (never exposed to client). Gemini key unchanged (user free-tier).

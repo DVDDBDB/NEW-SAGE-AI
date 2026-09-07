@@ -65,6 +65,8 @@ DEFAULT_USER_SETTINGS = {
     "live_transcript": True,
     "voice_feedback": True,
     "vibration": True,
+    "auto_stop": True,
+    "auto_stop_sensitivity": "normal",  # fast | normal | relaxed
     "ai_search": True,
     "ai_personalization": True,
     "notifications": True,
@@ -232,6 +234,10 @@ class Document(BaseDocument):
     extracted: dict = Field(default_factory=dict)
     text: str = ""
     thumbnail: str = ""  # optional small data-uri preview
+    storage_path: str = ""  # object-storage key of the original file
+    mime_type: str = ""
+    file_name: str = ""
+    size: int = 0
     status: str = "ready"
 
 

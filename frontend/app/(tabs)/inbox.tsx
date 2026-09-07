@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api } from "@/src/api";
-import { fromNow } from "@/src/format";
+import { fromNow, remainingLabel } from "@/src/format";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { Badge, Card, Chip, ChipRow, EmptyState, Muted } from "@/src/ui/kit";
 import { Icon, type IoniconName } from "@/src/ui/icon";
@@ -124,7 +124,7 @@ export default function Inbox() {
                         <Muted style={{ flex: 1, color: colors.error }}>{r.reasons[0]}</Muted>
                       </View>
                     ) : r.auto_approve_at && r.status === "PENDING_REVIEW" ? (
-                      <Muted style={{ marginTop: 8, fontSize: 12 }}>Auto-approves {fromNow(r.auto_approve_at)}</Muted>
+                      <Countdown iso={r.auto_approve_at} />
                     ) : null}
                     {pending ? (
                       <View style={s.actions}>
@@ -162,6 +162,21 @@ export default function Inbox() {
           </View>
         )}
       </ScrollView>
+    </View>
+  );
+}
+
+function Countdown({ iso }: { iso: string }) {
+  const { colors } = useTheme();
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 30000);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8 }}>
+      <Icon name="time-outline" size={14} color={colors.muted} />
+      <Muted style={{ fontSize: 12 }}>Auto-adds in {remainingLabel(iso)}</Muted>
     </View>
   );
 }

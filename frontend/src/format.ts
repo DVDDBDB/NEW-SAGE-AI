@@ -21,6 +21,18 @@ export function fromNow(iso?: string | null): string {
   if (!iso) return "";
   return dayjs(iso).fromNow();
 }
+
+// Live countdown label for auto-approval, e.g. "1h 43m" / "12m" / "any moment".
+export function remainingLabel(iso?: string | null): string {
+  if (!iso) return "";
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 0) return "any moment";
+  const mins = Math.floor(ms / 60000);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
 export function calendarLabel(iso?: string | null): string {
   if (!iso) return "";
   return dayjs(iso).calendar(undefined, {

@@ -1,0 +1,36 @@
+{
+  "summary": "Iteration-4 PASS. Backend 12/12 pytest green (test_iteration_4.py) + frontend flows verified end-to-end on 390x844. Smart Reminders: POST /api/ai/suggest-reminder returned 3 suggestions all in FUTURE and <=deadline; missing deadline => 400 confirmed. Document upload: multipart POST /api/documents/upload persisted a PNG (storage_path/mime_type=image/png/file_name/size/doc_type/extracted returned) and it appeared in GET /api/documents and GET /api/documents/{id}. Empty file => 400. /api/files/{path} downloads correctly with both (a) Bearer header and (b) ?token=<jwt> query param — bytes match uploaded content, PNG signature intact. Cross-user file access returns 404 (owner-scoping enforced). No token => 401/403. DELETE /api/documents/{id} soft-deletes and removes from list. Meetings regression: create + transcribe with pre-supplied transcript+segments => status=ready, all summary fields (summary_short, decisions, key_points, questions, risks, action_items) present and 2 segments preserved with speaker labels. Frontend (mobile 390x844, demo@sage.app): /add-item?type=task Smart Reminder end-to-end works — typed title, tapped when-next_week, tapped suggest-reminder, THREE reminder-suggestion-0/1/2 rows rendered, tapping suggestion-0 set reminder-selected pill ('Remind me Wednesday 10:00 AM'), item-save-button created the task and navigated back. /document-scan renders with all 4 testIDs (scan-camera, scan-gallery, scan-files, scan-close). /documents lists 3 real docs, tapping document-<id> navigates to /document/<id>, doc-image renders via <img src=/api/files/...?token=...> (auth-via-query works for web <img>), doc-delete removes it from the list. Meeting /meeting/<id>: Transcript card shows 'Diarized' badge and expands to show 'Speaker 1' + 'Speaker 2' segments with 0:00/0:03 timestamps and speaker-colored dots. Gemini free-tier quota was healthy — real extraction ran (doc title 'Red Image' auto-generated from uploaded PNG; meeting decisions/risks/questions populated).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {"component": "kit/Card / shadow styles", "issue": "Pre-existing carry-over from iter-1/2/3: RN Web console warning '\"shadow*\" style props are deprecated. Use \"boxShadow\" instead.' Non-blocking."}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/conftest.py",
+    "/app/backend/tests/test_iteration_4.py",
+    "/app/test_reports/pytest/pytest_iteration_4.xml"
+  ],
+  "action_items": [
+    "Optional (carried): migrate shadow* -> boxShadow to silence RN Web deprecation warnings.",
+    "Consider adding a testID to the meetings list cards on /meetings so future UI tests can navigate meeting-list -> meeting-detail without needing the API to fetch IDs (currently no data-testid on meeting rows)."
+  ],
+  "critical_code_review_comments": [
+    "routes_ai.py:upload_document — Gemini failure sets extracted={..., ai_error: str(e)} but the exception is swallowed without check_and_reserve credit refund; if user is entitlements-metered, they lose a document_ai credit on a Gemini 429. Consider only recording usage on success (already gated by 'else' branch — verified correct) and additionally releasing the reserved credit on failure.",
+    "storage.py:get_object — all requests exceptions map to code=404 which is misleading (a 5xx from upstream reads as 'File not found or unavailable'). Distinguish upstream 5xx (502) from true 404 for better observability.",
+    "routes_ai.py:download_file — HTTPBearer(auto_error) default triggers 403 (not 401) when the Authorization header is missing entirely; the explicit 'Not authenticated' 401 branch only runs when both header AND ?token= are absent AND HTTPBearer didn't already 403. Confirmed via test: no-token request returned 403. Not a bug but worth documenting.",
+    "add-item.tsx — suggestReminder ignores reminder-only type ('reminder' kind) because Smart reminder UI is only shown for task/event; ok, but users on a bare reminder form cannot use Smart Reminder even though the API supports kind=reminder."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration_4.py (new — smart-reminder + document upload/download/list/get/delete + owner-scoping + meeting diarized transcript)"
+  ],
+  "success_rate": {"backend": "100% (12/12 iteration-4 tests)", "frontend": "100% of tested flows (add-item smart reminder E2E, /document-scan testIDs, /documents -> /document/[id] with doc-image via ?token=, doc-delete, /meeting/[id] Diarized transcript)"},
+  "seed_data_creation": "Backend tests created several TEST_-prefixed documents (TEST_receipt.png, TEST_todelete.png) and a TEST_Meeting_Diarized meeting. Frontend E2E created 'TEST Submit tax filing' task and one 'Red Image' document + 'TEST_Diarized_UI' meeting. All namespaced with TEST_ prefixes and safe to keep.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login testIDs remain login-email-input / login-password-input / login-submit-button. Base URL: EXPO_PUBLIC_BACKEND_URL. RN Web note: for TextInput wrapped by kit/Input, DO NOT chain .locator('input') from the testID wrapper — instead call .click() on the wrapper and use page.keyboard.type() (the testID is on a View parent, not the <input>). For /document/{id} the doc-image renders as an <img> with src=/api/files/{path}?token=<jwt> — this is the intended authenticated-image pattern for web. Backend /api/files supports Authorization header OR ?token= query; owner-scoping returns 404 for a different user's token (not 403). Empty multipart file => 400; file>15MB => 413. Meeting transcribe accepts a pre-supplied transcript+segments payload (skips Gemini audio transcription) and still calls Gemini summarize_meeting; if Gemini 429, endpoint sets status=failed and raises 429 — treat as PASS for AI-backed asserts but note the meeting will be in failed status in that case (our test currently skips on 429; consider a test that stubs the summarize step if you need to assert status=ready deterministically). Reuse /app/backend/tests/test_iteration_4.py alongside test_iteration_3.py and test_new_features.py.",
+  "rca_of_issue": "N/A — feature verification iteration; all three new features (Smart Reminders, Document AI & Storage, Diarized Meeting UI) work end-to-end as specified."
+}

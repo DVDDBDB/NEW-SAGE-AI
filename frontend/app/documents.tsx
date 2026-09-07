@@ -26,7 +26,7 @@ export default function Documents() {
           <EmptyState icon="document-text-outline" title="No documents" subtitle="Scan a bill, ticket or invoice and Sage extracts the details automatically." />
         ) : (
           (data ?? []).map((d) => (
-            <Card key={d.id} testID={`document-${d.id}`}>
+            <Card key={d.id} testID={`document-${d.id}`} onPress={() => router.push(`/document/${d.id}`)}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
                 <View style={[s.icon, { backgroundColor: colors.brandTertiary }]}>
                   <Icon name="document-text" size={20} color={colors.onBrandTertiary} />

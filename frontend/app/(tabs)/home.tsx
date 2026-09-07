@@ -32,6 +32,16 @@ const QUICK: { label: string; icon: IoniconName; href: string }[] = [
   { label: "Send Message", icon: "send", href: "/compose" },
 ];
 
+const LIBRARY: { label: string; icon: IoniconName; href: string }[] = [
+  { label: "Tasks", icon: "checkbox-outline", href: "/library/tasks" },
+  { label: "Events", icon: "calendar-outline", href: "/library/events" },
+  { label: "Reminders", icon: "alarm-outline", href: "/library/reminders" },
+  { label: "Notes", icon: "create-outline", href: "/notes" },
+  { label: "Meetings", icon: "recording-outline", href: "/meetings" },
+  { label: "Documents", icon: "document-text-outline", href: "/documents" },
+  { label: "Projects", icon: "albums-outline", href: "/(tabs)/projects" },
+];
+
 export default function Home() {
   const s = useStyles();
   const { colors } = useTheme();
@@ -91,8 +101,8 @@ export default function Home() {
       >
         <View style={s.hero}>
           <VoiceOrb testID="home-voice-orb" size={190} onPress={() => router.push("/record")} />
-          <Text style={s.askTitle}>Ask Sage</Text>
-          <Muted style={{ textAlign: "center" }}>Tap the orb, then speak or type a command</Muted>
+          <Text style={s.askTitle}>Tap to speak</Text>
+          <Muted style={{ textAlign: "center" }}>Sage listens, understands and acts — one tap, then just talk</Muted>
         </View>
 
         {/* Daily Briefing */}
@@ -124,6 +134,19 @@ export default function Home() {
               <Text style={s.quickLabel}>{q.label}</Text>
             </Pressable>
           ))}
+        </View>
+
+        {/* Library */}
+        <View style={{ marginTop: spacing.xl }}>
+          <SectionTitle title="Library" />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingRight: spacing.lg }}>
+            {LIBRARY.map((l) => (
+              <Pressable key={l.label} testID={`library-${l.label.toLowerCase()}`} onPress={() => router.push(l.href as any)} style={s.libTile}>
+                <Icon name={l.icon} size={22} color={colors.brandPrimary} />
+                <Text style={s.libLabel}>{l.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
         </View>
 
         {data && data.pending_reviews > 0 ? (
@@ -220,6 +243,8 @@ const useStyles = makeStyles((colors) => ({
   },
   quickIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
   quickLabel: { color: colors.onSurface, fontFamily: fonts.semibold, fontSize: 14 },
+  libTile: { width: 92, height: 88, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center", gap: 8 },
+  libLabel: { color: colors.onSurface, fontFamily: fonts.medium, fontSize: 12.5 },
   banner: { flexDirection: "row", alignItems: "center", gap: 12, padding: spacing.lg, borderRadius: radius.lg, marginTop: spacing.xl },
   bannerTitle: { fontFamily: fonts.semibold, fontSize: 14 },
   bannerSub: { fontFamily: fonts.regular, fontSize: 12, marginTop: 2, opacity: 0.9 },

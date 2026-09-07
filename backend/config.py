@@ -34,5 +34,9 @@ class Settings:
     # Gemini
     gemini_api_key: str = os.environ.get("GEMINI_API_KEY", "").strip()
 
+    # Emergent managed Object Storage
+    emergent_llm_key: str = os.environ.get("EMERGENT_LLM_KEY", "").strip()
+    integration_proxy_url: str = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip()
+
 
 settings = Settings()

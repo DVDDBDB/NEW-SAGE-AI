@@ -10,6 +10,18 @@ import { Icon, type IoniconName } from "@/src/ui/icon";
 import { ScreenHeader } from "@/src/ui/screen";
 import { useToast } from "@/src/ui/toast";
 
+const SPEAKER_HUES = ["brandPrimary", "info", "warning", "success", "error"] as const;
+function speakerColor(speaker: string, colors: any): string {
+  const m = /(\d+)/.exec(speaker || "");
+  const idx = m ? (parseInt(m[1], 10) - 1) % SPEAKER_HUES.length : 0;
+  return colors[SPEAKER_HUES[Math.max(0, idx)]] ?? colors.brandPrimary;
+}
+function fmtTs(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, "0")}`;
+}
+
 function ListBlock({ icon, title, items }: { icon: IoniconName; title: string; items: string[] }) {
   const s = useStyles();
   const { colors } = useTheme();
@@ -111,13 +123,33 @@ export default function MeetingDetail() {
                 />
               </Card>
             ) : null}
-            {data.transcript ? (
+            {data.transcript || data.segments?.length ? (
               <Card>
                 <Pressable onPress={() => setShowTranscript((v) => !v)} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                  <Text style={s.blockTitle}>Transcript</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Text style={s.blockTitle}>Transcript</Text>
+                    {data.segments?.length ? <Badge label="Diarized" tone="brand" /> : null}
+                  </View>
                   <Icon name={showTranscript ? "chevron-up" : "chevron-down"} size={18} color={colors.muted} />
                 </Pressable>
-                {showTranscript ? <Body style={{ marginTop: 10, fontSize: 13, color: colors.onSurfaceTertiary }}>{data.transcript}</Body> : null}
+                {showTranscript ? (
+                  data.segments?.length ? (
+                    <View style={{ marginTop: spacing.md, gap: spacing.md }}>
+                      {data.segments.map((seg: any, i: number) => (
+                        <View key={i} style={{ gap: 3 }}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                            <View style={[s.speakerDot, { backgroundColor: speakerColor(seg.speaker, colors) }]} />
+                            <Text style={[s.speaker, { color: speakerColor(seg.speaker, colors) }]}>{seg.speaker || "Speaker"}</Text>
+                            {typeof seg.ts === "number" ? <Muted style={{ fontSize: 11 }}>{fmtTs(seg.ts)}</Muted> : null}
+                          </View>
+                          <Body style={{ fontSize: 14, color: colors.onSurfaceTertiary }}>{seg.text}</Body>
+                        </View>
+                      ))}
+                    </View>
+                  ) : (
+                    <Body style={{ marginTop: 10, fontSize: 13, color: colors.onSurfaceTertiary }}>{data.transcript}</Body>
+                  )
+                ) : null}
               </Card>
             ) : null}
           </>
@@ -130,4 +162,6 @@ export default function MeetingDetail() {
 const useStyles = makeStyles((colors) => ({
   root: { flex: 1, backgroundColor: colors.surface },
   blockTitle: { color: colors.onSurface, fontFamily: fonts.semibold, fontSize: 15 },
+  speaker: { fontFamily: fonts.semibold, fontSize: 13 },
+  speakerDot: { width: 8, height: 8, borderRadius: 4 },
 }));

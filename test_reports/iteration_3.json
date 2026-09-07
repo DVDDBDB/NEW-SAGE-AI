@@ -1,0 +1,37 @@
+{
+  "summary": "Iteration-3 PASS. Backend: 10/10 new tests + regression green (auth/projects/tasks/events/reminders/notes/home/plans, admin dashboard/ai-config/users/system-status, USER 403 on /api/admin/*). NEW: /api/ai/plan unified intent engine verified with the exact multi-command prompt — returns {summary, batch_id, reviews:[…], actions:[…]}; reviews carry kind in {task,event,reminder,note,project}, status PENDING_REVIEW with auto_approve_at set; actions carry intent in {search,whatsapp,email,call,music,complete_task}. 'complete X' emits complete_task action against an existing task. Editable approval works: POST /api/reviews/{id}/approve with {title, priority} persists edits and returns status=APPROVED + created_entity_id; POST /api/reviews/{id}/reject → status=REJECTED. Settings persistence (PATCH /api/auth/settings {settings:{auto_stop, auto_stop_sensitivity}}) verified across fast/normal/relaxed and reflected via /api/auth/me. Frontend (mobile 390x844, demo@sage.app): Home Library shows library-tasks/events/reminders/notes/meetings/documents/projects; tapping library-tasks opens /library/tasks with library-add-tasks. Record screen (via tab-mic-button) exposes record-text-input/record-send/record-close/record-orb and auto-starts listening, NO 'Ask Sage' button anywhere. E2E: typing the full multi-command prompt returned a results screen with 'Review & approve (2)' (reminder 'Call Rajesh' + note 'Buy milk') + 'Actions' (WhatsApp Pranali + Search: quotation) with plan-approve-all, action-do-whatsapp, action-do-search all present. Inbox seg-reviews + rfilter-pending renders 7 pending review cards each with a live 'Auto-adds in 1h 59m' label (dynamic countdown, not fixed wrong time). /compose?channel=whatsapp&recipient=Pranali&body=hello prefills recipient. /search?q=quotation loads and auto-runs. Settings screen exposes autostop-fast/normal/relaxed chips + Auto-stop toggle.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {"component": "kit/Card styles", "issue": "Pre-existing carry-over from iter-1/2: RN Web console warning '\"shadow*\" style props are deprecated. Use \"boxShadow\" instead.' Non-blocking."}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/conftest.py",
+    "/app/backend/tests/test_sage_backend.py",
+    "/app/backend/tests/test_new_features.py",
+    "/app/backend/tests/test_iteration_3.py",
+    "/app/test_reports/pytest/pytest_iteration_3.xml"
+  ],
+  "action_items": [
+    "Optional (carried): migrate shadow* → boxShadow to silence RN Web deprecation warnings.",
+    "Consider guarding /api/auth's reset_token exposure behind a DEBUG flag before production (pre-existing note)."
+  ],
+  "critical_code_review_comments": [
+    "routes_ai.py:_complete_task_by_title uses regex-escape on the title but does not scope by project or handle multiple matches — first alpha match wins; acceptable for MVP but log/return ambiguity when >1 candidates.",
+    "review_engine._create_entity: reminder branch uses parse_dt(remind_at) or parse_dt(due_at) as fallback, but no guard when both are None — Reminder is created with remind_at=None. Consider defaulting to now+1h or requiring the field.",
+    "routes_ai.py:approve endpoint allows arbitrary payload keys through the whitelist including due_at/start_at/end_at simultaneously — if a review of kind 'task' receives start_at it is silently kept in payload but ignored by _create_entity; harmless but noisy."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration_3.py (new — unified plan + editable approval + settings + regression)"
+  ],
+  "success_rate": {"backend": "100% (10/10 iteration-3 tests + spot regression pass; earlier suites already green)", "frontend": "100% of tested flows (home library, record E2E, inbox countdown, compose prefill, search autorun, settings autostop)"},
+  "seed_data_creation": "Test created a task 'TEST_complete_target' and multiple TEST_-prefixed AI-driven reviews/tasks/notes. Left in DB as verification artifacts; safe (namespaced with TEST_).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login testIDs are login-email-input / login-password-input / login-submit-button (NOT login-email/password/submit). Backend URL: EXPO_PUBLIC_BACKEND_URL. Gemini free-tier quota was healthy at test time — /api/ai/plan and /api/reviews/{id}/approve worked end-to-end returning real reviews[] + actions[]. If free quota is exhausted, treat clean HTTP 429 with 'Sage AI is rate-limited on your current Gemini plan. Please wait a moment and try again.' as PASS on ai/plan, ai/briefing, ai/search, ai/note-actions, ai/compose. Reuse /app/backend/tests/test_iteration_3.py (multi-command plan, complete_task, editable approve, reject, settings, regression) alongside test_new_features.py and test_sage_backend.py. Frontend flows verified: tab-mic-button → record-text-input → record-send → plan-approve-all + action-do-{whatsapp,search}; Home library-* tiles; library/[type] library-add-*; inbox seg-reviews + rfilter-pending 'Auto-adds in Xh Ym'; settings autostop-fast/normal/relaxed; /compose params prefill; /search?q= autoruns.",
+  "rca_of_issue": "N/A — feature verification iteration; all new behaviors work as specified."
+}

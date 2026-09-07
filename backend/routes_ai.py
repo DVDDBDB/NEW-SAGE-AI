@@ -1,10 +1,15 @@
 """AI orchestration routes: action planner, review triage, AI search, briefing,
 meetings, documents, note actions, message composing, suggestions."""
+import base64
+import os
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
 
 import gemini_service as ai
+import storage as objstore
 from db import (
     documents,
     events,
@@ -37,7 +42,9 @@ from models import (
     RV_REJECTED,
 )
 from review_engine import approve_review, create_reviews_from_actions, parse_dt
-from security import current_user
+from security import current_user, _load_user, bearer
+from fastapi.security import HTTPAuthorizationCredentials
+from typing import Optional, Annotated
 
 router = APIRouter(tags=["ai"])
 
@@ -103,9 +110,39 @@ async def plan(body: dict, user: User = Depends(current_user)):
         raise _ai_error(e)
     if metric:
         await record_usage(user, metric)
+
+    persisted: list[dict] = []
+    immediate: list[dict] = []
+    for a in result.get("actions", []) or []:
+        intent = a.get("intent", "")
+        if intent in ("create_task", "create_event", "create_reminder", "create_note", "create_project"):
+            a["kind"] = intent.replace("create_", "")
+            persisted.append(a)
+        elif intent == "complete_task":
+            done_title = await _complete_task_by_title(user, a.get("title") or a.get("query") or "")
+            immediate.append({"id": new_id(), "intent": "complete_task",
+                              "title": done_title or a.get("title", ""), "done": bool(done_title)})
+        else:
+            immediate.append({"id": new_id(), **a})
+
     batch_id = new_id()
-    created = await create_reviews_from_actions(user, result.get("actions", []), body.get("source", "voice"), batch_id)
-    return {"summary": result.get("summary", ""), "batch_id": batch_id, "reviews": created}
+    created = await create_reviews_from_actions(user, persisted, body.get("source", "voice"), batch_id)
+    return {"summary": result.get("summary", ""), "batch_id": batch_id, "reviews": created, "actions": immediate}
+
+
+async def _complete_task_by_title(user: User, title: str) -> str | None:
+    title = (title or "").strip()
+    if not title:
+        return None
+    import re as _re
+    doc = await tasks.find_one({
+        "owner_id": user.id, "deleted_at": None, "status": {"$ne": "completed"},
+        "title": {"$regex": _re.escape(title), "$options": "i"},
+    })
+    if not doc:
+        return None
+    await tasks.update_one({"_id": doc["_id"]}, {"$set": {"status": "completed", "completed_at": now_utc(), "updated_at": now_utc()}})
+    return doc.get("title")
 
 
 # ----------------------------- Reviews -----------------------------
@@ -137,6 +174,8 @@ async def approve(review_id: str, body: dict | None = None, user: User = Depends
                                {"title", "description", "priority", "location", "people",
                                 "due_at", "start_at", "end_at", "remind_at", "condition"}})
         review.title = review.payload.get("title", review.title)
+        if "project_id" in body:
+            review.project_id = body["project_id"] or None
     review = await approve_review(user, review)
     return _clean(review.to_mongo())
 
@@ -281,7 +320,33 @@ async def compose(body: dict, user: User = Depends(current_user)):
     return result
 
 
-# ----------------------------- Meetings -----------------------------
+# ----------------------------- Smart Reminders -----------------------------
+@router.post("/ai/suggest-reminder")
+async def suggest_reminder(body: dict, user: User = Depends(current_user)):
+    title = (body.get("title") or "").strip()
+    deadline = body.get("deadline") or body.get("due_at") or body.get("start_at")
+    if not deadline:
+        raise HTTPException(400, "deadline is required")
+    kind = body.get("kind", "task")
+    try:
+        metric = await check_and_reserve(user, "ai_results")
+        result = await ai.suggest_reminders(title or "this item", str(deadline), now_utc().isoformat(), kind)
+    except Exception as e:
+        raise _ai_error(e)
+    if metric:
+        await record_usage(user, metric)
+    # keep only valid, future, pre-deadline suggestions
+    dl = parse_dt(deadline)
+    now = now_utc()
+    clean = []
+    for s in result.get("suggestions", []) or []:
+        when = parse_dt(s.get("remind_at"))
+        if not when or when <= now:
+            continue
+        if dl and when > dl:
+            continue
+        clean.append({"remind_at": when.isoformat(), "label": s.get("label", ""), "reason": s.get("reason", "")})
+    return {"suggestions": clean[:3]}
 @router.get("/meetings")
 async def list_meetings(user: User = Depends(current_user)):
     return [_clean(d) async for d in meetings.find({"owner_id": user.id, "deleted_at": None}).sort("created_at", -1)]
@@ -441,7 +506,70 @@ async def extract_doc(body: dict, user: User = Depends(current_user)):
     return {"document": _clean(document.to_mongo()), "reviews": created, "batch_id": batch_id}
 
 
-# ----------------------------- Suggestions -----------------------------
+@router.post("/documents/upload")
+async def upload_document(
+    file: UploadFile = File(...),
+    project_id: str | None = Form(None),
+    user: User = Depends(current_user),
+):
+    """Store the original file in Object Storage, then run Gemini extraction."""
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "Empty file")
+    if len(data) > 15 * 1024 * 1024:
+        raise HTTPException(413, "File too large (max 15MB)")
+    mime = file.content_type or "application/octet-stream"
+    ext = (os.path.splitext(file.filename or "")[1] or "").lstrip(".").lower() or "bin"
+    path = f"{objstore.APP_NAME}/uploads/{user.id}/{new_id()}.{ext}"
+    try:
+        await run_in_threadpool(objstore.put_object, path, data, mime)
+    except objstore.StorageError as e:
+        raise HTTPException(e.code, str(e))
+
+    b64 = base64.b64encode(data).decode()
+    extracted = {}
+    try:
+        metric = await check_and_reserve(user, "document_ai")
+        extracted = await ai.extract_document(b64, mime)
+    except Exception as e:
+        # File is safely stored even if AI is rate-limited/unconfigured; surface a soft failure.
+        extracted = {"doc_type": "general", "title": file.filename or "Document", "fields": {}, "full_text": "", "suggestions": [], "ai_error": str(e)}
+    else:
+        await record_usage(user, metric or "document_pages", 1)
+
+    document = Document(
+        owner_id=user.id, title=extracted.get("title") or (file.filename or "Document"),
+        doc_type=extracted.get("doc_type", "general"), extracted=extracted.get("fields", {}),
+        text=extracted.get("full_text", ""), storage_path=path, mime_type=mime,
+        file_name=file.filename or "", size=len(data), project_id=project_id,
+    )
+    await documents.insert_one(document.to_mongo())
+    actions = [{**s, "confidence": 0.85} for s in extracted.get("suggestions", []) or []]
+    batch_id = new_id()
+    created = await create_reviews_from_actions(user, actions, "document", batch_id)
+    return {"document": _clean(document.to_mongo()), "reviews": created, "batch_id": batch_id,
+            "ai_error": extracted.get("ai_error")}
+
+
+@router.get("/files/{path:path}")
+async def download_file(
+    path: str,
+    token: str | None = Query(None),
+    credentials: Annotated[Optional[HTTPAuthorizationCredentials], Depends(bearer)] = None,
+):
+    """Serve a stored file. Auth via Bearer header OR ?token= (needed for web <img>)."""
+    jwt_token = token or (credentials.credentials if credentials else None)
+    if not jwt_token:
+        raise HTTPException(401, "Not authenticated")
+    user = await _load_user(jwt_token)
+    doc = await documents.find_one({"owner_id": user.id, "storage_path": path, "deleted_at": None})
+    if not doc:
+        raise HTTPException(404, "File not found")
+    try:
+        content, ctype = await run_in_threadpool(objstore.get_object, path)
+    except objstore.StorageError as e:
+        raise HTTPException(e.code, str(e))
+    return Response(content=content, media_type=ctype)
 @router.get("/suggestions")
 async def list_suggestions(user: User = Depends(current_user)):
     return [_clean(d) async for d in suggestions.find(

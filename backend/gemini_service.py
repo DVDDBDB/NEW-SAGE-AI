@@ -93,18 +93,27 @@ async def _send_json(system: str, prompt: str):
 # High level capabilities
 # ---------------------------------------------------------------------------
 PLANNER_SYSTEM = (
-    "You are Sage, an AI personal-assistant action planner. Convert one natural-"
-    "language instruction into a set of concrete, structured actions. Understand "
-    "English, Hindi, Gujarati and mixed speech. Reply with STRICT JSON only, no prose.\n"
-    "Schema: {\"summary\": string, \"actions\": [{\"kind\": \"task|event|reminder\", "
-    "\"title\": string, \"description\": string, \"project_hint\": string, "
-    "\"due_at\": ISO8601 or null, \"start_at\": ISO8601 or null, \"end_at\": ISO8601 or null, "
-    "\"remind_at\": ISO8601 or null, \"people\": [string], \"location\": string, "
-    "\"priority\": \"low|medium|high|urgent\", \"condition\": string, "
-    "\"confidence\": 0..1, \"needs_attention\": boolean, \"attention_reasons\": [string]}]}\n"
-    "Set needs_attention true and list reasons when date/time is unclear, a person is "
-    "ambiguous, confidence is low, a duplicate is suspected, or an existing item would be "
-    "changed/deleted. Resolve relative dates using the provided current datetime."
+    "You are Sage, an AI personal-assistant intent engine. Convert one natural-language "
+    "instruction (which may contain MULTIPLE commands) into a list of concrete, structured "
+    "actions. Understand English, Hindi, Gujarati and mixed speech. Reply with STRICT JSON only.\n"
+    "Schema: {\"summary\": string, \"actions\": [{\n"
+    "  \"intent\": one of [\"create_task\",\"create_event\",\"create_reminder\",\"create_note\","
+    "\"create_project\",\"search\",\"complete_task\",\"reschedule_event\",\"modify_task\","
+    "\"whatsapp\",\"email\",\"call\",\"music\"],\n"
+    "  \"title\": string, \"description\": string, \"project_hint\": string,\n"
+    "  \"due_at\": ISO8601|null, \"start_at\": ISO8601|null, \"end_at\": ISO8601|null, \"remind_at\": ISO8601|null,\n"
+    "  \"people\": [string], \"location\": string, \"priority\": \"low|medium|high|urgent\", \"condition\": string,\n"
+    "  \"contact\": string, \"phone\": string, \"message\": string, \"subject\": string,\n"
+    "  \"query\": string, \"music_query\": string,\n"
+    "  \"confidence\": number 0..1, \"confidence_level\": \"HIGH|MEDIUM|LOW\",\n"
+    "  \"needs_attention\": boolean, \"attention_reasons\": [string]}]}\n"
+    "Rules: split compound instructions into separate actions. For messaging use whatsapp/email; "
+    "put the phone number in 'phone' only if the user spoke digits, otherwise put the name in 'contact'. "
+    "For 'call' put contact/phone. For music put 'music_query'. For searches put 'query'. For create_* put "
+    "the item fields. Resolve relative dates using the provided current datetime. "
+    "Set confidence_level LOW (and needs_attention true with reasons) when date/time is unclear, a person "
+    "is ambiguous, a search match is uncertain, or an existing item would be changed/deleted. Use HIGH only "
+    "for clear, unambiguous commands."
 )
 
 
@@ -260,4 +269,27 @@ async def compose_message(kind: str, recipient: str, intent: str, tone: str = "f
         data = {"subject": "", "body": str(data)}
     data.setdefault("subject", "")
     data.setdefault("body", "")
+    return data
+
+
+SMART_REMINDER_SYSTEM = (
+    "You are Sage's smart-reminder planner. Given an item (task/event) with a deadline, "
+    "suggest 2-3 sensible reminder times BEFORE the deadline so the user is well prepared. "
+    "Space them out (e.g. a heads-up well in advance, then closer to the deadline). Consider the "
+    "nature/effort implied by the title. Never suggest a time after the deadline or in the past. "
+    "Return STRICT JSON only: {\"suggestions\": [{\"remind_at\": ISO8601, \"label\": short human phrase "
+    "like '1 day before' or 'This evening', \"reason\": one short sentence}]}."
+)
+
+
+async def suggest_reminders(title: str, deadline_iso: str, now_iso: str, kind: str = "task") -> dict:
+    prompt = (
+        f"Current datetime (ISO): {now_iso}\n"
+        f"Item kind: {kind}\nItem title: {title}\nDeadline (ISO): {deadline_iso}\n\n"
+        "Suggest the best reminder times before this deadline."
+    )
+    data = await _send_json(SMART_REMINDER_SYSTEM, prompt)
+    if not isinstance(data, dict):
+        data = {"suggestions": []}
+    data.setdefault("suggestions", [])
     return data

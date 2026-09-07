@@ -1,4 +1,4 @@
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
@@ -23,12 +23,13 @@ export default function Compose() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const toast = useToast();
+  const params = useLocalSearchParams<{ channel?: string; recipient?: string; body?: string; subject?: string }>();
 
-  const [channel, setChannel] = useState<Channel>("whatsapp");
-  const [recipient, setRecipient] = useState("");
+  const [channel, setChannel] = useState<Channel>((params.channel as Channel) || "whatsapp");
+  const [recipient, setRecipient] = useState(params.recipient ?? "");
   const [intent, setIntent] = useState("");
-  const [subject, setSubject] = useState("");
-  const [body, setBody] = useState("");
+  const [subject, setSubject] = useState(params.subject ?? "");
+  const [body, setBody] = useState(params.body ?? "");
   const [drafting, setDrafting] = useState(false);
 
   const draft = async () => {

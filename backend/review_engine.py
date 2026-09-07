@@ -4,10 +4,11 @@ Tasks/Events/Reminders. Shared by the AI routes and the auto-approval scheduler.
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from db import events, notifications, projects, reminders, reviews, tasks
+from db import events, notes, notifications, projects, reminders, reviews, tasks
 from entitlements import get_app_config
 from models import (
     Event,
+    Note,
     Notification,
     Project,
     Reminder,
@@ -77,6 +78,17 @@ async def _create_entity(user: User, review: Review) -> str:
         )
         await events.insert_one(e.to_mongo())
         return e.id
+    if review.kind == "note":
+        n = Note(
+            owner_id=user.id, title=p.get("title", "Untitled"),
+            body=p.get("description", ""), project_id=project_id,
+        )
+        await notes.insert_one(n.to_mongo())
+        return n.id
+    if review.kind == "project":
+        proj = Project(owner_id=user.id, name=p.get("title", "Untitled"), description=p.get("description", ""))
+        await projects.insert_one(proj.to_mongo())
+        return proj.id
     # reminder
     r = Reminder(
         owner_id=user.id, title=p.get("title", "Untitled"), project_id=project_id,
@@ -115,12 +127,12 @@ async def create_reviews_from_actions(
     out: list[dict] = []
     for a in actions:
         kind = a.get("kind", "task")
-        if kind not in ("task", "event", "reminder"):
+        if kind not in ("task", "event", "reminder", "note", "project"):
             continue
         project_id = await resolve_project(user, a.get("project_hint", ""))
         confidence = float(a.get("confidence", 0.8) or 0.8)
         reasons = list(a.get("attention_reasons", []) or [])
-        needs_attention = bool(a.get("needs_attention")) or confidence < threshold
+        needs_attention = bool(a.get("needs_attention")) or confidence < threshold or a.get("confidence_level") == "LOW"
         if needs_attention and not reasons:
             reasons = ["Low confidence — please confirm details"]
         review = Review(

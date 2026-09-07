@@ -1,5 +1,5 @@
-import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -23,10 +23,16 @@ export default function Search() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const toast = useToast();
+  const params = useLocalSearchParams<{ q?: string }>();
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [answer, setAnswer] = useState<string | null>(null);
   const [citations, setCitations] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (params.q) run(params.q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.q]);
 
   const run = async (q?: string) => {
     const question = (q ?? query).trim();

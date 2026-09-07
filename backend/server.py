@@ -54,6 +54,14 @@ async def on_startup():
     await ensure_indexes()
     await run_all()
     scheduler.start()
+    try:
+        import storage
+        from fastapi.concurrency import run_in_threadpool
+        if storage.is_configured():
+            await run_in_threadpool(storage.init_storage)
+            logger.info("Object storage initialized")
+    except Exception as e:  # noqa
+        logger.warning("Object storage init skipped: %s", e)
     logger.info("Sage backend started")
 
 
