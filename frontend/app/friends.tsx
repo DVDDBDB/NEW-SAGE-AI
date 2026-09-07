@@ -1,0 +1,125 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { Pressable, ScrollView, Text, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api, ApiError } from "@/src/api";
+import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { Button, Card, EmptyState, Input, Muted } from "@/src/ui/kit";
+import { Icon } from "@/src/ui/icon";
+import { ScreenHeader } from "@/src/ui/screen";
+import { useToast } from "@/src/ui/toast";
+
+export default function Friends() {
+  const s = useStyles();
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [email, setEmail] = useState("");
+
+  const { data } = useQuery<any>({ queryKey: ["friends"], queryFn: () => api.get("/friends") });
+  const invalidate = () => qc.invalidateQueries({ queryKey: ["friends"] });
+
+  const add = useMutation({
+    mutationFn: () => api.post("/friends/request", { email: email.trim() }),
+    onSuccess: () => { setEmail(""); invalidate(); toast.show("Request sent", "success"); },
+    onError: (e: any) => toast.show(e instanceof ApiError ? e.message : "Failed", "error"),
+  });
+  const respond = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: string }) => api.post(`/friends/${id}/respond`, { action }),
+    onSuccess: () => { invalidate(); },
+  });
+  const remove = useMutation({ mutationFn: (id: string) => api.del(`/friends/${id}`), onSuccess: invalidate });
+
+  const Person = ({ item, actions }: { item: any; actions?: React.ReactNode }) => (
+    <Card>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <View style={[s.avatar, { backgroundColor: colors.brandTertiary }]}>
+          <Text style={{ color: colors.onBrandTertiary, fontFamily: fonts.bold }}>{(item.user.name || item.user.email || "?").charAt(0).toUpperCase()}</Text>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={s.name}>{item.user.name || item.user.email}</Text>
+          <Muted style={{ fontSize: 12 }}>{item.user.email}</Muted>
+        </View>
+        {actions}
+      </View>
+    </Card>
+  );
+
+  return (
+    <View style={s.root}>
+      <ScreenHeader title="Sage Friends" onBack={() => router.back()} />
+      <KeyboardAwareScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: insets.bottom + spacing.xxl, gap: spacing.lg }} bottomOffset={20} keyboardShouldPersistTaps="handled">
+        <Card>
+          <Text style={s.section}>Add a friend</Text>
+          <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm, alignItems: "flex-end" }}>
+            <View style={{ flex: 1 }}>
+              <Input testID="friend-email" value={email} onChangeText={setEmail} placeholder="Their Sage email" keyboardType="email-address" autoCapitalize="none" />
+            </View>
+            <Button testID="friend-add" title="Add" onPress={() => add.mutate()} loading={add.isPending} />
+          </View>
+        </Card>
+
+        {data?.incoming?.length ? (
+          <View>
+            <Text style={s.section}>Requests</Text>
+            <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
+              {data.incoming.map((f: any) => (
+                <Person key={f.id} item={f} actions={
+                  <View style={{ flexDirection: "row", gap: 6 }}>
+                    <Pressable testID={`friend-accept-${f.id}`} onPress={() => respond.mutate({ id: f.id, action: "accept" })} style={[s.iconBtn, { backgroundColor: colors.brandPrimary }]}>
+                      <Icon name="checkmark" size={16} color={colors.onBrandPrimary} />
+                    </Pressable>
+                    <Pressable testID={`friend-decline-${f.id}`} onPress={() => respond.mutate({ id: f.id, action: "decline" })} style={[s.iconBtn, { backgroundColor: colors.surfaceTertiary }]}>
+                      <Icon name="close" size={16} color={colors.onSurface} />
+                    </Pressable>
+                  </View>
+                } />
+              ))}
+            </View>
+          </View>
+        ) : null}
+
+        <View>
+          <Text style={s.section}>Friends</Text>
+          {data?.friends?.length ? (
+            <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
+              {data.friends.map((f: any) => (
+                <Person key={f.id} item={f} actions={
+                  <Pressable testID={`friend-remove-${f.id}`} onPress={() => remove.mutate(f.id)} style={[s.iconBtn, { backgroundColor: colors.surfaceTertiary }]}>
+                    <Icon name="trash-outline" size={16} color={colors.error} />
+                  </Pressable>
+                } />
+              ))}
+            </View>
+          ) : (
+            <View style={{ marginTop: spacing.sm }}>
+              <EmptyState icon="people-outline" title="No friends yet" subtitle="Add friends by their Sage email to share tasks, events and notes." />
+            </View>
+          )}
+        </View>
+
+        {data?.outgoing?.length ? (
+          <View>
+            <Text style={s.section}>Pending sent</Text>
+            <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
+              {data.outgoing.map((f: any) => <Person key={f.id} item={f} actions={<Muted style={{ fontSize: 12 }}>Pending</Muted>} />)}
+            </View>
+          </View>
+        ) : null}
+      </KeyboardAwareScrollView>
+    </View>
+  );
+}
+
+const useStyles = makeStyles((colors) => ({
+  root: { flex: 1, backgroundColor: colors.surface },
+  section: { color: colors.onSurface, fontFamily: fonts.semibold, fontSize: 15 },
+  name: { color: colors.onSurface, fontFamily: fonts.semibold, fontSize: 15 },
+  avatar: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  iconBtn: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+}));

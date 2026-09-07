@@ -1,0 +1,201 @@
+{
+  "app_name": "SAGE \u2013 Personal AI Assistant",
+  "personality": "6 Glass / Luxe",
+  "personality_one_liner": "A sophisticated, premium AI assistant that feels cinematic, calm, and infinitely capable, driven by deep graphite and subtle sage glass surfaces.",
+  "color": {
+    "light": {
+      "surface": "#F7F7F5",
+      "onSurface": "#1A1A1A",
+      "surfaceSecondary": "#FFFFFF",
+      "onSurfaceSecondary": "#1A1A1A",
+      "surfaceTertiary": "#EFEFED",
+      "onSurfaceTertiary": "#4A4A4A",
+      "surfaceInverse": "#0F1012",
+      "onSurfaceInverse": "#F7F7F5",
+      "brand": "#7D8F7B",
+      "onBrand": "#FFFFFF",
+      "brandPrimary": "#7D8F7B",
+      "onBrandPrimary": "#FFFFFF",
+      "brandSecondary": "#9BAE99",
+      "onBrandSecondary": "#1A1A1A",
+      "brandTertiary": "#E9ECE8",
+      "onBrandTertiary": "#2E362D",
+      "success": "#7D8F7B",
+      "onSuccess": "#FFFFFF",
+      "warning": "#C99450",
+      "onWarning": "#FFFFFF",
+      "error": "#9E4F4F",
+      "onError": "#FFFFFF",
+      "info": "#627581",
+      "onInfo": "#FFFFFF",
+      "border": "#E5E5E5",
+      "borderStrong": "#D4D4D4",
+      "divider": "#E5E5E5",
+      "muted": "#737373"
+    },
+    "dark": {
+      "surface": "#0F1012",
+      "onSurface": "#EFEFED",
+      "surfaceSecondary": "#1A1B1E",
+      "onSurfaceSecondary": "#EFEFED",
+      "surfaceTertiary": "#25262B",
+      "onSurfaceTertiary": "#A1A1AA",
+      "surfaceInverse": "#F7F7F5",
+      "onSurfaceInverse": "#0F1012",
+      "brand": "#8FA38C",
+      "onBrand": "#0F1012",
+      "brandPrimary": "#8FA38C",
+      "onBrandPrimary": "#0F1012",
+      "brandSecondary": "#6A7B68",
+      "onBrandSecondary": "#EFEFED",
+      "brandTertiary": "#232B22",
+      "onBrandTertiary": "#9CB599",
+      "success": "#8FA38C",
+      "onSuccess": "#0F1012",
+      "warning": "#D4A360",
+      "onWarning": "#0F1012",
+      "error": "#B25F5F",
+      "onError": "#0F1012",
+      "info": "#7C93A1",
+      "onInfo": "#0F1012",
+      "border": "#2B2D31",
+      "borderStrong": "#3F4247",
+      "divider": "#2B2D31",
+      "muted": "#A1A1AA"
+    }
+  },
+  "typography": {
+    "displayFontFamily": "Manrope",
+    "textFontFamily": "Manrope",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Spacious and calm. Avoid cramped data rows; let typography and whitespace create hierarchy.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 6,
+    "md": 12,
+    "lg": 20,
+    "pill": 999
+  },
+  "shadow_tier": 1,
+  "navigation": "bottom_tabs",
+  "icon_set": "Phosphor",
+  "glassmorphism": {
+    "enabled": true,
+    "do_s": [
+      "Use glass for the bottom tab bar and central Voice Orb mic FAB.",
+      "Apply glass + subtle tint overlay to Voice AI Action Planner bottom sheets.",
+      "Use glass headers when scrolling through long project details or calendars."
+    ],
+    "dont_s": [
+      "Avoid applying glass to every generic list card (like task items). Use solid surfaceSecondary instead to prevent visual mush.",
+      "Don't blur text inputs or static body text areas."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Home",
+      "purpose": "A cinematic daily dashboard featuring the AI Voice Orb hero and the daily briefing.",
+      "layout": "Full-bleed background image with subtle Skia grain. The top 40% houses the prominent floating 'Ask Sage' AI Voice Orb (animated gradient orb using brand hue), overlaying the abstract background. Below, a glass-morphic sheet or list displays the 'Daily Briefing' (weather, top priorities, upcoming meeting summary). Central bottom FAB overlaps the tab bar for one-tap voice interaction.",
+      "states": {
+        "loading": "Cinematic skeleton using subtle pulsing opacity.",
+        "empty": "N/A - Home always has the orb.",
+        "error": "Elegant glass notification panel with a retry action."
+      }
+    },
+    {
+      "name": "Live Recording & AI Action Planner",
+      "purpose": "Transcribes voice in real-time, pauses/cancels, and presents parsed actions.",
+      "layout": "Opens as a full-screen glass sheet. Shows an active audio waveform and real-time streaming text (Manrope at xl/2xl size). Once finished, transitions smoothly to the 'AI Action Planner' view: A structured list of proposed actions (e.g., 'Create Project', 'Invite Friend'). Bottom fixed CTA bar includes 'Approve All' (brandPrimary) and 'Reject' (surfaceTertiary).",
+      "states": {
+        "loading": "Active waveform animation.",
+        "empty": "Waiting for speech...",
+        "error": "Red/Error tinted toast over glass sheet 'Failed to connect to Sage audio engine'."
+      }
+    },
+    {
+      "name": "AI Review Inbox",
+      "purpose": "Triage center for AI-generated actions that are PENDING REVIEW before auto-approval.",
+      "layout": "A disciplined, list-based triage view. Top features segmented controls (Pending, Approved). Rows use a collapsed view showing item age, title, and a status badge (Amber/Warning for Pending, Red/Error for Needs Attention). Inline 'Approve/Reject' icon buttons on the right side of the row. Expanding a row reveals the AI's confidence score and detailed extracted context.",
+      "states": {
+        "loading": "Skeleton rows with pulsing badges.",
+        "empty": "Premium abstract illustration of a clean desk - 'You're all caught up.'",
+        "error": "Error fetching inbox. Retry CTA."
+      }
+    },
+    {
+      "name": "Projects",
+      "purpose": "The main organizational hub containing tasks, events, and AI summaries.",
+      "layout": "Grid (2-col) or list of project cards. Detail view uses a cinematic header (tinted abstract image) with an 'AI Summary' glass card floating over the transition line. Content below is tabbed or smoothly sectioned: Tasks, Meetings, Documents. Emphasizes clean typography and generous whitespace over heavy card styling.",
+      "states": {
+        "loading": "Loading project structure...",
+        "empty": "Empty project folder illustration.",
+        "error": "Unable to load project."
+      }
+    },
+    {
+      "name": "Document AI",
+      "purpose": "Scan and extract structured data from physical bills or documents.",
+      "layout": "Camera viewfinder with targeting overlay. Post-scan screen splits vertically: Top half shows the scanned document (zoomable), bottom half is a glass sheet displaying structured extracted key-value pairs (Total, Vendor, Date) waiting for approval.",
+      "states": {
+        "loading": "AI analyzing document...",
+        "empty": "No documents scanned.",
+        "error": "Blurry image detected, please retake."
+      }
+    }
+  ],
+  "images": {
+    "home_abstract_hero": {
+      "url": "https://images.unsplash.com/photo-1637325258040-d2f09636ecf6?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTZ8MHwxfHNlYXJjaHwxfHx3YXJtJTIwb2ZmJTIwd2hpdGUlMjBtaW5pbWFsaXN0JTIwcGFwZXIlMjB0ZXh0dXJlfGVufDB8fHx8MTc4ODc5NzIwNHww&ixlib=rb-4.1.0&q=85",
+      "dark": "https://images.unsplash.com/photo-1578662996442-48f60103fc96?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA3MDR8MHwxfHNlYXJjaHwxfHxhYnN0cmFjdCUyMGRhcmslMjBncmFwaGl0ZSUyMG1pbmltYWxpc3QlMjB0ZXh0dXJlfGVufDB8fHx8MTc4ODc5NzE5M3ww&ixlib=rb-4.1.0&q=85",
+      "alt": "Minimalist textured background for Sage Orb overlay"
+    },
+    "project_default_cover": {
+      "url": "https://images.unsplash.com/photo-1618898613684-2cf0ae9a7c19?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjh8MHwxfHNlYXJjaHwxfHxhYnN0cmFjdCUyMHN1YnRsZSUyMHNhZ2UlMjBncmVlbiUyMGJsdXIlMjBiYWNrZ3JvdW5kfGVufDB8fHx8MTc4ODc5NzIwNHww&ixlib=rb-4.1.0&q=85",
+      "dark": "https://images.unsplash.com/photo-1585314062340-f1a5a7c9328d?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA3MDR8MHwxfHNlYXJjaHwzfHxhYnN0cmFjdCUyMGRhcmslMjBncmFwaGl0ZSUyMG1pbmltYWxpc3QlMjB0ZXh0dXJlfGVufDB8fHx8MTc4ODc5NzE5M3ww&ixlib=rb-4.1.0&q=85",
+      "alt": "Subtle sage green abstract cover for projects"
+    }
+  },
+  "haptics": {
+    "orb_press_in": "impactLight",
+    "orb_press_out": "impactMedium",
+    "action_approve": "notificationSuccess",
+    "action_reject": "impactLight",
+    "recording_start": "notificationWarning",
+    "tab_switch": "selection"
+  },
+  "instructions_to_main_agent": [
+    "Premium AI Vibe: Adhere strictly to the SAGE dark graphite, warm off-white, and subtle sage accent color tokens. Ensure Manrope (400/500 weight max) is used for all typography.",
+    "No Cartoons or Clutter: The app must feel like a 2026 premium enterprise/personal tool. Use abstract, minimalist imagery (provided in JSON) and subtle blur over busy or saturated illustrations.",
+    "Voice AI Action Planner: Implement the Planner as a bottom-sheet that slides up after recording finishes. Use a glassmorphic background for the sheet and clearly map the proposed actions using list-rows with inline approve/reject interactions.",
+    "Inbox Triage: For the AI Review Inbox, construct a high-performance triage UI. Rows should show clear status badges (Pending = warning color, Needs Attention = error color). Provide inline actions so users can approve without entering a detail screen.",
+    "Haptics: Ensure the haptics mapped in the design guidelines are wired specifically to the Voice Orb and Approval interactions to elevate the tactile feel.",
+    "Central Orb: The center mic FAB in the bottom navigation should break the top border of the tab bar, using a glassmorphic ring and brand primary tint to invite interaction."
+  ]
+}

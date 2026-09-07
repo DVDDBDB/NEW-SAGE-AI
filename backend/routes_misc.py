@@ -1,0 +1,135 @@
+"""Misc user routes: home dashboard aggregate, notifications, public plans,
+and a minimal Sage Friends system."""
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from db import (
+    events,
+    friends,
+    notifications,
+    plans as plans_coll,
+    reviews,
+    suggestions,
+    tasks,
+    users,
+)
+from models import Notification, User, new_id, now_utc, RV_NEEDS_ATTENTION, RV_PENDING
+from security import current_user
+
+router = APIRouter(tags=["misc"])
+
+
+def _clean(doc: dict) -> dict:
+    doc = dict(doc)
+    doc["id"] = doc.pop("_id", doc.get("id"))
+    doc.pop("owner_id", None)
+    return doc
+
+
+@router.get("/home")
+async def home(user: User = Depends(current_user)):
+    now = now_utc()
+    scope = {"owner_id": user.id, "deleted_at": None}
+    next_event_doc = await events.find_one(
+        {**scope, "start_at": {"$gte": now}}, sort=[("start_at", 1)])
+    important = [_clean(d) async for d in tasks.find(
+        {**scope, "status": {"$ne": "completed"}}).sort([("priority", -1), ("due_at", 1)]).limit(5)]
+    pending_reviews = await reviews.count_documents(
+        {**scope, "status": {"$in": [RV_PENDING, RV_NEEDS_ATTENTION]}})
+    overdue = await tasks.count_documents({**scope, "status": {"$ne": "completed"}, "due_at": {"$lt": now}})
+    suggs = [_clean(d) async for d in suggestions.find(
+        {"owner_id": user.id, "dismissed": False}).sort("created_at", -1).limit(5)]
+    return {
+        "greeting_name": user.name or user.email.split("@")[0],
+        "next_event": _clean(next_event_doc) if next_event_doc else None,
+        "important_tasks": important,
+        "pending_reviews": pending_reviews,
+        "overdue": overdue,
+        "suggestions": suggs,
+    }
+
+
+# ----------------------------- Notifications -----------------------------
+@router.get("/notifications")
+async def list_notifications(user: User = Depends(current_user)):
+    return [_clean(d) async for d in notifications.find(
+        {"owner_id": user.id}).sort("created_at", -1).limit(100)]
+
+
+@router.post("/notifications/{item_id}/read")
+async def read_notification(item_id: str, user: User = Depends(current_user)):
+    await notifications.update_one({"_id": item_id, "owner_id": user.id}, {"$set": {"read": True}})
+    return {"ok": True}
+
+
+@router.post("/notifications/read-all")
+async def read_all(user: User = Depends(current_user)):
+    await notifications.update_many({"owner_id": user.id, "read": False}, {"$set": {"read": True}})
+    return {"ok": True}
+
+
+# ----------------------------- Plans (public) -----------------------------
+@router.get("/plans")
+async def public_plans(user: User = Depends(current_user)):
+    docs = [d async for d in plans_coll.find({"is_active": True}).sort("display_order", 1)]
+    for d in docs:
+        d["key"] = d.pop("_id")
+    return docs
+
+
+# ----------------------------- Sage Friends -----------------------------
+@router.get("/friends")
+async def list_friends(user: User = Depends(current_user)):
+    accepted, incoming, outgoing = [], [], []
+    async for d in friends.find({"$or": [{"requester_id": user.id}, {"recipient_id": user.id}]}):
+        other_id = d["recipient_id"] if d["requester_id"] == user.id else d["requester_id"]
+        odoc = await users.find_one({"_id": other_id})
+        other = {"id": other_id, "email": odoc.get("email") if odoc else "", "name": odoc.get("name") if odoc else ""}
+        entry = {"id": d["_id"], "status": d["status"], "user": other}
+        if d["status"] == "accepted":
+            accepted.append(entry)
+        elif d["status"] == "pending":
+            (incoming if d["recipient_id"] == user.id else outgoing).append(entry)
+    return {"friends": accepted, "incoming": incoming, "outgoing": outgoing}
+
+
+@router.post("/friends/request")
+async def friend_request(body: dict, user: User = Depends(current_user)):
+    email = (body.get("email") or "").strip().lower()
+    target = await users.find_one({"email": email})
+    if not target:
+        raise HTTPException(404, "No Sage user with that email")
+    if target["_id"] == user.id:
+        raise HTTPException(400, "You cannot add yourself")
+    existing = await friends.find_one({"$or": [
+        {"requester_id": user.id, "recipient_id": target["_id"]},
+        {"requester_id": target["_id"], "recipient_id": user.id},
+    ]})
+    if existing:
+        raise HTTPException(409, "A connection already exists")
+    doc = {"_id": new_id(), "requester_id": user.id, "recipient_id": target["_id"],
+           "status": "pending", "created_at": now_utc()}
+    await friends.insert_one(doc)
+    n = Notification(owner_id=target["_id"], type="friend_request",
+                     title="New friend request", body=f"{user.name or user.email} wants to connect")
+    await notifications.insert_one(n.to_mongo())
+    return {"ok": True}
+
+
+@router.post("/friends/{item_id}/respond")
+async def friend_respond(item_id: str, body: dict, user: User = Depends(current_user)):
+    action = body.get("action")  # accept | decline
+    doc = await friends.find_one({"_id": item_id, "recipient_id": user.id})
+    if not doc:
+        raise HTTPException(404, "Request not found")
+    status = "accepted" if action == "accept" else "declined"
+    await friends.update_one({"_id": item_id}, {"$set": {"status": status}})
+    return {"ok": True, "status": status}
+
+
+@router.delete("/friends/{item_id}")
+async def friend_remove(item_id: str, user: User = Depends(current_user)):
+    await friends.delete_one({"_id": item_id, "$or": [
+        {"requester_id": user.id}, {"recipient_id": user.id}]})
+    return {"ok": True}

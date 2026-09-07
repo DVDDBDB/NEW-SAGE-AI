@@ -1,0 +1,422 @@
+"""AI orchestration routes: action planner, review triage, AI search, briefing,
+meetings, documents, note actions, message composing, suggestions."""
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException
+
+import gemini_service as ai
+from db import (
+    documents,
+    events,
+    meetings,
+    notes,
+    notifications,
+    reminders,
+    reviews,
+    suggestions,
+    tasks,
+)
+from entitlements import (
+    EntitlementError,
+    check_and_reserve,
+    entitlement_snapshot,
+    record_usage,
+)
+from models import (
+    Document,
+    Meeting,
+    Note,
+    Review,
+    User,
+    new_id,
+    now_utc,
+    RV_APPROVED,
+    RV_NEEDS_ATTENTION,
+    RV_PENDING,
+    RV_REJECTED,
+)
+from review_engine import approve_review, create_reviews_from_actions, parse_dt
+from security import current_user
+
+router = APIRouter(tags=["ai"])
+
+
+def _ai_error(e: Exception) -> HTTPException:
+    if isinstance(e, ai.AIConfigError):
+        return HTTPException(503, "AI is not configured. Add a Gemini API key in Admin → Gemini to enable this.")
+    if isinstance(e, ai.AICallError):
+        return HTTPException(502, f"Sage AI could not complete this request. {e}")
+    if isinstance(e, EntitlementError):
+        return HTTPException(e.code, e.message)
+    return HTTPException(500, str(e))
+
+
+def _clean(doc: dict) -> dict:
+    doc = dict(doc)
+    doc["id"] = doc.pop("_id", doc.get("id"))
+    doc.pop("owner_id", None)
+    return doc
+
+
+@router.get("/ai/status")
+async def ai_status(user: User = Depends(current_user)):
+    return {"status": await ai.status()}
+
+
+@router.post("/ai/transcribe")
+async def transcribe(body: dict, user: User = Depends(current_user)):
+    audio_b64 = body.get("audio_base64")
+    if not audio_b64:
+        raise HTTPException(400, "audio_base64 is required")
+    duration = int(body.get("duration_seconds", 0) or 0)
+    minutes = max(1, round(duration / 60)) if duration else 1
+    try:
+        metric = await check_and_reserve(user, "voice_commands")
+        data = await ai.transcribe_audio(audio_b64, body.get("mime_type", "audio/m4a"),
+                                         body.get("language", "auto"))
+    except Exception as e:
+        raise _ai_error(e)
+    await record_usage(user, metric or "transcription_minutes", minutes)
+    return data
+
+
+@router.get("/ai/entitlements")
+async def my_entitlements(user: User = Depends(current_user)):
+    return await entitlement_snapshot(user)
+
+
+# ----------------------------- Action planner -----------------------------
+@router.post("/ai/plan")
+async def plan(body: dict, user: User = Depends(current_user)):
+    text = (body.get("text") or "").strip()
+    if not text:
+        raise HTTPException(400, "text is required")
+    context = body.get("now") or now_utc().isoformat()
+    try:
+        metric = await check_and_reserve(user, "voice_commands")
+        result = await ai.plan_actions(text, context)
+    except Exception as e:
+        raise _ai_error(e)
+    if metric:
+        await record_usage(user, metric)
+    batch_id = new_id()
+    created = await create_reviews_from_actions(user, result.get("actions", []), body.get("source", "voice"), batch_id)
+    return {"summary": result.get("summary", ""), "batch_id": batch_id, "reviews": created}
+
+
+# ----------------------------- Reviews -----------------------------
+@router.get("/reviews")
+async def list_reviews(user: User = Depends(current_user), status: str | None = None):
+    q = {"owner_id": user.id, "deleted_at": None}
+    if status == "pending":
+        q["status"] = {"$in": [RV_PENDING, RV_NEEDS_ATTENTION]}
+    elif status:
+        q["status"] = status.upper()
+    return [_clean(d) async for d in reviews.find(q).sort("created_at", -1)]
+
+
+async def _get_review(user: User, review_id: str) -> Review:
+    doc = await reviews.find_one({"_id": review_id, "owner_id": user.id})
+    review = Review.from_mongo(doc)
+    if not review:
+        raise HTTPException(404, "Review not found")
+    return review
+
+
+@router.post("/reviews/{review_id}/approve")
+async def approve(review_id: str, body: dict | None = None, user: User = Depends(current_user)):
+    review = await _get_review(user, review_id)
+    if review.status == RV_APPROVED:
+        return _clean(review.to_mongo())
+    if body:  # allow inline edits before approval
+        review.payload.update({k: v for k, v in body.items() if k in
+                               {"title", "description", "priority", "location", "people",
+                                "due_at", "start_at", "end_at", "remind_at", "condition"}})
+        review.title = review.payload.get("title", review.title)
+    review = await approve_review(user, review)
+    return _clean(review.to_mongo())
+
+
+@router.post("/reviews/{review_id}/reject")
+async def reject(review_id: str, user: User = Depends(current_user)):
+    review = await _get_review(user, review_id)
+    await reviews.update_one({"_id": review_id}, {"$set": {
+        "status": RV_REJECTED, "resolved_at": now_utc(), "updated_at": now_utc()}})
+    review.status = RV_REJECTED
+    return _clean(review.to_mongo())
+
+
+@router.post("/reviews/approve-batch")
+async def approve_batch(body: dict, user: User = Depends(current_user)):
+    batch_id = body.get("batch_id")
+    ids = body.get("ids")
+    q = {"owner_id": user.id, "status": {"$in": [RV_PENDING, RV_NEEDS_ATTENTION]}}
+    if ids:
+        q["_id"] = {"$in": ids}
+    elif batch_id:
+        q["batch_id"] = batch_id
+    else:
+        raise HTTPException(400, "batch_id or ids required")
+    approved = []
+    async for doc in reviews.find(q):
+        review = Review.from_mongo(doc)
+        review = await approve_review(user, review)
+        approved.append(review.id)
+    return {"approved": approved}
+
+
+# ----------------------------- AI Search -----------------------------
+@router.post("/ai/search")
+async def search(body: dict, user: User = Depends(current_user)):
+    query = (body.get("query") or "").strip()
+    if not query:
+        raise HTTPException(400, "query is required")
+    try:
+        metric = await check_and_reserve(user, "ai_search")
+    except Exception as e:
+        raise _ai_error(e)
+    ctx: list[dict] = []
+    scope = {"owner_id": user.id, "deleted_at": None}
+    async for d in tasks.find(scope).limit(80):
+        ctx.append({"type": "task", "id": d["_id"], "title": d.get("title"),
+                    "status": d.get("status"), "due_at": str(d.get("due_at")), "people": d.get("people")})
+    async for d in events.find(scope).limit(60):
+        ctx.append({"type": "event", "id": d["_id"], "title": d.get("title"),
+                    "start_at": str(d.get("start_at")), "location": d.get("location")})
+    async for d in reminders.find(scope).limit(40):
+        ctx.append({"type": "reminder", "id": d["_id"], "title": d.get("title"), "remind_at": str(d.get("remind_at"))})
+    async for d in notes.find(scope).limit(40):
+        ctx.append({"type": "note", "id": d["_id"], "title": d.get("title"), "body": (d.get("body") or "")[:400]})
+    async for d in meetings.find(scope).limit(20):
+        ctx.append({"type": "meeting", "id": d["_id"], "title": d.get("title"),
+                    "summary": d.get("summary_short", "")})
+    async for d in documents.find(scope).limit(30):
+        ctx.append({"type": "document", "id": d["_id"], "title": d.get("title"),
+                    "doc_type": d.get("doc_type"), "text": (d.get("text") or "")[:400]})
+    try:
+        result = await ai.ai_search(query, ctx)
+    except Exception as e:
+        raise _ai_error(e)
+    if metric:
+        await record_usage(user, metric)
+    return result
+
+
+# ----------------------------- Daily Briefing -----------------------------
+@router.get("/ai/briefing")
+async def briefing(user: User = Depends(current_user)):
+    try:
+        metric = await check_and_reserve(user, "daily_briefing")
+    except Exception as e:
+        raise _ai_error(e)
+    now = now_utc()
+    day_end = now + timedelta(hours=24)
+    scope = {"owner_id": user.id, "deleted_at": None}
+    todays_events = [{"title": d.get("title"), "start_at": str(d.get("start_at")), "location": d.get("location")}
+                     async for d in events.find({**scope, "start_at": {"$gte": now, "$lte": day_end}}).sort("start_at", 1)]
+    priority_tasks = [{"title": d.get("title"), "priority": d.get("priority"), "due_at": str(d.get("due_at"))}
+                      async for d in tasks.find({**scope, "status": {"$ne": "completed"},
+                                                 "priority": {"$in": ["high", "urgent"]}}).limit(10)]
+    overdue = await tasks.count_documents({**scope, "status": {"$ne": "completed"}, "due_at": {"$lt": now}})
+    pending = await reviews.count_documents({**scope, "status": {"$in": [RV_PENDING, RV_NEEDS_ATTENTION]}})
+    context = {"now": now.isoformat(), "events": todays_events, "priority_tasks": priority_tasks,
+               "overdue_count": overdue, "pending_reviews": pending}
+    try:
+        text = await ai.daily_briefing(context)
+    except Exception as e:
+        raise _ai_error(e)
+    if metric:
+        await record_usage(user, metric)
+    return {"briefing": text, "context": context}
+
+
+# ----------------------------- Note actions -----------------------------
+@router.post("/ai/note-actions")
+async def note_actions(body: dict, user: User = Depends(current_user)):
+    note_id = body.get("note_id")
+    mode = body.get("mode", "summary")  # summary | rewrite | extract
+    doc = await notes.find_one({"_id": note_id, "owner_id": user.id, "deleted_at": None})
+    if not doc:
+        raise HTTPException(404, "Note not found")
+    try:
+        metric = await check_and_reserve(user, "ai_results")
+        result = await ai.note_action(mode, doc.get("body", ""), now_utc().isoformat())
+    except Exception as e:
+        raise _ai_error(e)
+    if metric:
+        await record_usage(user, metric)
+    if mode == "summary" and result.get("summary"):
+        await notes.update_one({"_id": note_id}, {"$set": {"ai_summary": result["summary"]}})
+    if mode == "extract":
+        actions = []
+        for t in result.get("tasks", []):
+            actions.append({"kind": "task", "title": t.get("title"), "due_at": t.get("due_at"), "confidence": 0.9})
+        for e in result.get("events", []):
+            actions.append({"kind": "event", "title": e.get("title"), "start_at": e.get("start_at"), "confidence": 0.9})
+        for r in result.get("reminders", []):
+            actions.append({"kind": "reminder", "title": r.get("title"), "remind_at": r.get("remind_at"), "confidence": 0.9})
+        batch_id = new_id()
+        created = await create_reviews_from_actions(user, actions, "ai", batch_id)
+        result["reviews"] = created
+        result["batch_id"] = batch_id
+    return result
+
+
+# ----------------------------- Compose message -----------------------------
+@router.post("/ai/compose")
+async def compose(body: dict, user: User = Depends(current_user)):
+    kind = body.get("kind", "whatsapp")  # whatsapp | sms | email
+    feature = {"whatsapp": "whatsapp", "sms": "sms", "email": "email"}.get(kind, "email")
+    try:
+        metric = await check_and_reserve(user, feature)
+        result = await ai.compose_message(kind, body.get("recipient", ""), body.get("intent", ""), body.get("tone", "friendly"))
+    except Exception as e:
+        raise _ai_error(e)
+    if metric:
+        await record_usage(user, metric)
+    return result
+
+
+# ----------------------------- Meetings -----------------------------
+@router.get("/meetings")
+async def list_meetings(user: User = Depends(current_user)):
+    return [_clean(d) async for d in meetings.find({"owner_id": user.id, "deleted_at": None}).sort("created_at", -1)]
+
+
+@router.post("/meetings")
+async def create_meeting(body: dict, user: User = Depends(current_user)):
+    m = Meeting(owner_id=user.id, title=body.get("title", "Untitled Meeting"),
+                project_id=body.get("project_id"), language=body.get("language", "auto"))
+    await meetings.insert_one(m.to_mongo())
+    return _clean(m.to_mongo())
+
+
+@router.get("/meetings/{item_id}")
+async def get_meeting(item_id: str, user: User = Depends(current_user)):
+    doc = await meetings.find_one({"_id": item_id, "owner_id": user.id, "deleted_at": None})
+    if not doc:
+        raise HTTPException(404, "Not found")
+    return _clean(doc)
+
+
+@router.patch("/meetings/{item_id}")
+async def update_meeting(item_id: str, body: dict, user: User = Depends(current_user)):
+    doc = await meetings.find_one({"_id": item_id, "owner_id": user.id, "deleted_at": None})
+    if not doc:
+        raise HTTPException(404, "Not found")
+    updates = {k: v for k, v in body.items() if k in {"title", "project_id", "segments", "bookmarks", "duration_seconds"}}
+    updates["updated_at"] = now_utc()
+    await meetings.update_one({"_id": item_id}, {"$set": updates})
+    return _clean(await meetings.find_one({"_id": item_id}))
+
+
+@router.delete("/meetings/{item_id}")
+async def delete_meeting(item_id: str, user: User = Depends(current_user)):
+    await meetings.update_one({"_id": item_id, "owner_id": user.id}, {"$set": {"deleted_at": now_utc()}})
+    return {"ok": True}
+
+
+@router.post("/meetings/{item_id}/transcribe")
+async def transcribe_meeting(item_id: str, body: dict, user: User = Depends(current_user)):
+    doc = await meetings.find_one({"_id": item_id, "owner_id": user.id, "deleted_at": None})
+    if not doc:
+        raise HTTPException(404, "Not found")
+    audio_b64 = body.get("audio_base64")
+    duration = int(body.get("duration_seconds", 0) or 0)
+    minutes = max(1, round(duration / 60)) if duration else 1
+    await meetings.update_one({"_id": item_id}, {"$set": {"status": "processing", "duration_seconds": duration}})
+    try:
+        metric = await check_and_reserve(user, "meeting_transcription")
+        if body.get("transcript"):
+            tdata = {"transcript": body["transcript"], "segments": body.get("segments", [])}
+        elif audio_b64:
+            tdata = await ai.transcribe_audio(audio_b64, body.get("mime_type", "audio/m4a"),
+                                              doc.get("language", "auto"))
+        else:
+            raise HTTPException(400, "audio_base64 or transcript required")
+        summary = await ai.summarize_meeting(tdata.get("transcript", ""))
+    except HTTPException:
+        await meetings.update_one({"_id": item_id}, {"$set": {"status": "failed"}})
+        raise
+    except Exception as e:
+        await meetings.update_one({"_id": item_id}, {"$set": {"status": "failed"}})
+        raise _ai_error(e)
+    await record_usage(user, metric or "transcription_minutes", minutes)
+    updates = {
+        "status": "ready", "transcript": tdata.get("transcript", ""), "segments": tdata.get("segments", []),
+        "summary_short": summary.get("summary_short", ""), "summary_detailed": summary.get("summary_detailed", ""),
+        "decisions": summary.get("decisions", []), "key_points": summary.get("key_points", []),
+        "questions": summary.get("questions", []), "risks": summary.get("risks", []),
+        "action_items": summary.get("action_items", []), "updated_at": now_utc(),
+    }
+    await meetings.update_one({"_id": item_id}, {"$set": updates})
+    actions = []
+    for t in summary.get("suggested_tasks", []):
+        actions.append({"kind": "task", "title": t.get("title"), "due_at": t.get("due_at"),
+                        "project_hint": doc.get("title", ""), "confidence": 0.85})
+    for e in summary.get("suggested_events", []):
+        actions.append({"kind": "event", "title": e.get("title"), "start_at": e.get("start_at"),
+                        "project_hint": doc.get("title", ""), "confidence": 0.85})
+    for r in summary.get("suggested_reminders", []):
+        actions.append({"kind": "reminder", "title": r.get("title"), "remind_at": r.get("remind_at"), "confidence": 0.85})
+    batch_id = new_id()
+    created = await create_reviews_from_actions(user, actions, "meeting", batch_id)
+    return {**_clean(await meetings.find_one({"_id": item_id})), "reviews": created, "batch_id": batch_id}
+
+
+# ----------------------------- Documents -----------------------------
+@router.get("/documents")
+async def list_documents(user: User = Depends(current_user)):
+    return [_clean(d) async for d in documents.find({"owner_id": user.id, "deleted_at": None}).sort("created_at", -1)]
+
+
+@router.get("/documents/{item_id}")
+async def get_document(item_id: str, user: User = Depends(current_user)):
+    doc = await documents.find_one({"_id": item_id, "owner_id": user.id, "deleted_at": None})
+    if not doc:
+        raise HTTPException(404, "Not found")
+    return _clean(doc)
+
+
+@router.delete("/documents/{item_id}")
+async def delete_document(item_id: str, user: User = Depends(current_user)):
+    await documents.update_one({"_id": item_id, "owner_id": user.id}, {"$set": {"deleted_at": now_utc()}})
+    return {"ok": True}
+
+
+@router.post("/documents/extract")
+async def extract_doc(body: dict, user: User = Depends(current_user)):
+    image_b64 = body.get("image_base64")
+    if not image_b64:
+        raise HTTPException(400, "image_base64 is required")
+    try:
+        metric = await check_and_reserve(user, "document_ai")
+        data = await ai.extract_document(image_b64, body.get("mime_type", "image/jpeg"))
+    except Exception as e:
+        raise _ai_error(e)
+    await record_usage(user, metric or "document_pages", 1)
+    document = Document(
+        owner_id=user.id, title=data.get("title", "Document"), doc_type=data.get("doc_type", "general"),
+        extracted=data.get("fields", {}), text=data.get("full_text", ""),
+        thumbnail=body.get("thumbnail", ""), project_id=body.get("project_id"),
+    )
+    await documents.insert_one(document.to_mongo())
+    actions = []
+    for s in data.get("suggestions", []):
+        actions.append({**s, "confidence": 0.85})
+    batch_id = new_id()
+    created = await create_reviews_from_actions(user, actions, "document", batch_id)
+    return {"document": _clean(document.to_mongo()), "reviews": created, "batch_id": batch_id}
+
+
+# ----------------------------- Suggestions -----------------------------
+@router.get("/suggestions")
+async def list_suggestions(user: User = Depends(current_user)):
+    return [_clean(d) async for d in suggestions.find(
+        {"owner_id": user.id, "dismissed": False}).sort("created_at", -1).limit(10)]
+
+
+@router.post("/suggestions/{item_id}/dismiss")
+async def dismiss_suggestion(item_id: str, user: User = Depends(current_user)):
+    await suggestions.update_one({"_id": item_id, "owner_id": user.id}, {"$set": {"dismissed": True}})
+    return {"ok": True}

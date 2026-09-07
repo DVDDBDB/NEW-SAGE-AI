@@ -1,0 +1,69 @@
+# SAGE — Personal AI Assistant · PRD
+
+## Original problem statement
+Build a production-ready, AI-first personal assistant "SAGE" across three surfaces
+(Mobile, User Web, Super Admin Web) on ONE FastAPI + MongoDB backend, ONE auth
+system, ONE subscription/entitlement engine, ONE AI architecture (Google Gemini).
+Full spec covers voice orchestration, AI review, projects, tasks, events,
+reminders, notes, meetings, documents, AI search, daily briefing, Google/WhatsApp/
+SMS/email, friends & sharing, music, subscriptions, entitlements, and a Super Admin
+console. See conversation for the complete 41-section master spec.
+
+## User choices (Phase 1)
+- Build order: Mobile (Expo) first — shared backend serves web/admin too.
+- AI: user-supplied Google Gemini key; default model `gemini-3.6-flash` (configurable in Super Admin).
+- Auth: email + password (JWT), roles USER / ADMIN / SUPER_ADMIN.
+- Core Phase-1: voice → action planner + tasks/events/reminders + AI review; projects/tasks/calendar/notes; meeting transcription; AI search.
+- Design: deep graphite/midnight dark + warm off-white light, subtle sage accent, Manrope. Light/Dark/System.
+
+## Architecture
+- Backend: FastAPI (`/app/backend`), modular routers (auth, content, ai, admin, misc),
+  centralized `gemini_service.py` (emergentintegrations LlmChat, Gemini provider),
+  `entitlements.py` (hasFeature + usage quotas), `review_engine.py` (AI→Review→entity),
+  `scheduler.py` (30s loop auto-approving PENDING_REVIEW), `seed.py` (super admin, plans, features, app config).
+- DB: MongoDB (motor). UUID-string ids stored as `_id`; BaseDocument to_mongo/from_mongo; soft deletes (`deleted_at`).
+- Frontend: Expo Router (`/app/frontend/app`), theme tokens in `src/theme.ts` (light+dark, Manrope),
+  shared UI kit (`src/ui`), auth context (`src/auth.tsx`), API client (`src/api.ts`),
+  react-query for all server data, react-native-keyboard-controller for forms.
+- Gemini key lives only in backend `.env` (never in client or Admin UI). AI status surfaces as configured/not_configured only.
+
+## User personas
+- Individual (USER): captures voice/notes/docs, organizes with projects, reviews AI suggestions.
+- SUPER_ADMIN: manages users, plans, features, AI config, monitors usage & system health.
+
+## Core requirements (static)
+One backend, one DB, one auth, one entitlement engine, one Gemini AI service.
+AI outputs go through Review (never silently perform destructive actions).
+Enforce roles + quotas server-side. Never fake AI results when unconfigured.
+
+## Implemented (2026-09-07)
+- Auth: signup, login, me, settings, forgot/reset password, logout, data export, account soft-delete; JWT + bcrypt; seeded SUPER_ADMIN; role enforcement (USER→admin = 403). [tested]
+- Projects/Tasks/Events/Reminders/Notes: full CRUD, owner-scoped, soft delete, project detail aggregate, task complete/reopen, overdue filter. [tested]
+- Gemini AI service: action planner (multi-action), AI search (answer+citations over user data), daily briefing, meeting summary, note summary/rewrite/extract, document extraction, audio transcription, project summary, message compose. Model configurable. [tested live]
+- AI Review system: PENDING_REVIEW / NEEDS_ATTENTION (unclear date/time/person/low-confidence), approve→creates real entity, reject, approve-batch; backend scheduler auto-approves after per-user delay (Off/30m/1h/2h/4h/12h/24h). [tested]
+- Entitlement/subscription engine: feature registry + kill switches, plans (Free/Plus/Pro, admin-editable), per-feature usage limits, monthly usage metering, server-side gating. [tested]
+- Meetings (record + transcribe + AI summary/decisions/key points/action items + suggested reviews), Documents (scan via camera/gallery → Gemini extraction → structured fields + suggested reviews), Notes (editor + AI actions). [tested]
+- Sage Friends (request/accept/decline/remove) minimal. [tested]
+- Super Admin console: dashboard, AI config (kill switch, model, thresholds), users (activate/deactivate, plan change), features, system status, audit logs. [tested]
+- Mobile UI: Home (orb, briefing, quick actions, next event, important tasks, reviews banner, suggestions), Projects, Calendar (agenda + filter chips), Inbox (review triage + notifications), Record (voice+text→planner→approval), Ask Sage search, Settings (theme/review/voice/AI/library/privacy), Subscription. Manrope + Ionicons + premium sage/graphite theme, light/dark/system. [tested]
+
+## Integrations
+- Working: Google Gemini (user key, gemini-3.6-flash) — planner, search, briefing, summaries, extraction.
+- Configuration Required: Google OAuth (Calendar/Tasks/Contacts), RevenueCat/store subscriptions, email delivery (forgot-password currently returns reset token in-body until wired), push notifications.
+
+## Backlog (prioritized)
+- P0: Google OAuth two-way sync (Calendar/Tasks/Contacts); email provider (Resend) so forgot-password stops returning token; gate reset_token behind env flag.
+- P1: RevenueCat subscriptions (Android/iOS), real live-streaming Gemini transcription on native build, WhatsApp/SMS/Email deep-link compose flows in UI, shared tasks/events/notes acceptance flows, proactive AI suggestions generation job, vector/semantic search.
+- P2: Web + Super Admin as dedicated responsive web layouts, "Okay Sage" wake mode (Android)/Siri intents (iOS), music (YouTube) links, personalization learning, notification preferences UI, multi-page document scan + original file storage (Object Storage), recurrence engine, day/week/month calendar grids.
+
+## Mobile limitations / platform notes
+- Live streaming transcription, background audio, and true wake-word require a native dev build (not Expo Go / web).
+- Web preview shows RN-Web-only console warnings (shadow*, etc.) — cosmetic, native styling is correct.
+
+## Production blockers
+- forgot-password returns reset token in response until an email provider is configured (gate/remove for prod).
+- Subscriptions require store product configuration (no live billing yet).
+- Google integrations require OAuth client credentials.
+
+## Next tasks
+Google Calendar OAuth sync → email provider → RevenueCat → dedicated web/admin layouts.

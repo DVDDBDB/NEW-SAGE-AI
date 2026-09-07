@@ -1,0 +1,51 @@
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+import calendar from "dayjs/plugin/calendar";
+
+dayjs.extend(relativeTime);
+dayjs.extend(calendar);
+
+export function fmtDate(iso?: string | null): string {
+  if (!iso) return "";
+  return dayjs(iso).format("MMM D, YYYY");
+}
+export function fmtTime(iso?: string | null): string {
+  if (!iso) return "";
+  return dayjs(iso).format("h:mm A");
+}
+export function fmtDateTime(iso?: string | null): string {
+  if (!iso) return "";
+  return dayjs(iso).format("MMM D · h:mm A");
+}
+export function fromNow(iso?: string | null): string {
+  if (!iso) return "";
+  return dayjs(iso).fromNow();
+}
+export function calendarLabel(iso?: string | null): string {
+  if (!iso) return "";
+  return dayjs(iso).calendar(undefined, {
+    sameDay: "[Today] h:mm A",
+    nextDay: "[Tomorrow] h:mm A",
+    nextWeek: "dddd h:mm A",
+    lastDay: "[Yesterday]",
+    lastWeek: "[Last] dddd",
+    sameElse: "MMM D · h:mm A",
+  });
+}
+
+// Quick "when" chips -> ISO
+export function quickWhen(kind: "today_evening" | "tomorrow_morning" | "tomorrow_evening" | "next_week" | "in_2_hours"): string {
+  const now = dayjs();
+  switch (kind) {
+    case "in_2_hours":
+      return now.add(2, "hour").toISOString();
+    case "today_evening":
+      return now.hour(18).minute(0).second(0).toISOString();
+    case "tomorrow_morning":
+      return now.add(1, "day").hour(9).minute(0).second(0).toISOString();
+    case "tomorrow_evening":
+      return now.add(1, "day").hour(18).minute(0).second(0).toISOString();
+    case "next_week":
+      return now.add(7, "day").hour(9).minute(0).second(0).toISOString();
+  }
+}
