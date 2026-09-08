@@ -164,6 +164,12 @@ async def _get_review(user: User, review_id: str) -> Review:
     return review
 
 
+@router.get("/reviews/{review_id}")
+async def get_review(review_id: str, user: User = Depends(current_user)):
+    review = await _get_review(user, review_id)
+    return _clean(review.to_mongo())
+
+
 @router.post("/reviews/{review_id}/approve")
 async def approve(review_id: str, body: dict | None = None, user: User = Depends(current_user)):
     review = await _get_review(user, review_id)
@@ -174,6 +180,8 @@ async def approve(review_id: str, body: dict | None = None, user: User = Depends
                                {"title", "description", "priority", "location", "people",
                                 "due_at", "start_at", "end_at", "remind_at", "condition"}})
         review.title = review.payload.get("title", review.title)
+        if body.get("kind") in ("task", "event", "reminder", "note", "project"):
+            review.kind = body["kind"]
         if "project_id" in body:
             review.project_id = body["project_id"] or None
     review = await approve_review(user, review)

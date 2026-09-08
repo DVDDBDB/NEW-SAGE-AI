@@ -22,7 +22,11 @@
         "backgroundColor": "#0F1012"
       },
       "package": "com.emergent.sageaiplatform.ama1if",
-      "permissions": ["RECORD_AUDIO", "CAMERA", "READ_MEDIA_IMAGES"]
+      "permissions": [
+        "RECORD_AUDIO",
+        "CAMERA",
+        "READ_MEDIA_IMAGES"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -47,7 +51,9 @@
       "expo-status-bar",
       [
         "expo-audio",
-        { "microphonePermission": "Record voice commands and meetings for Sage" }
+        {
+          "microphonePermission": "Record voice commands and meetings for Sage"
+        }
       ],
       [
         "expo-image-picker",
@@ -56,7 +62,8 @@
           "cameraPermission": "Scan documents and receipts into Sage"
         }
       ],
-      "@react-native-vector-icons/ionicons"
+      "@react-native-vector-icons/ionicons",
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true

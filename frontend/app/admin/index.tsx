@@ -11,7 +11,7 @@ import { Icon } from "@/src/ui/icon";
 import { ScreenHeader } from "@/src/ui/screen";
 import { useToast } from "@/src/ui/toast";
 
-type Tab = "overview" | "ai" | "users" | "system";
+type Tab = "overview" | "ai" | "plans" | "users" | "system";
 const PLANS = ["free", "plus", "pro"];
 
 export default function Admin() {
@@ -28,6 +28,8 @@ export default function Admin() {
   const aiCfg = useQuery<any>({ queryKey: ["admin", "ai"], queryFn: () => api.get("/admin/ai-config"), enabled: isAdmin });
   const users = useQuery<any[]>({ queryKey: ["admin", "users"], queryFn: () => api.get("/admin/users"), enabled: isAdmin && tab === "users" });
   const system = useQuery<any>({ queryKey: ["admin", "system"], queryFn: () => api.get("/admin/system-status"), enabled: isAdmin && tab === "system" });
+  const plans = useQuery<any[]>({ queryKey: ["admin", "plans"], queryFn: () => api.get("/admin/plans"), enabled: isAdmin && tab === "plans" });
+  const features = useQuery<any[]>({ queryKey: ["admin", "features"], queryFn: () => api.get("/admin/features"), enabled: isAdmin && (tab === "plans" || tab === "users") });
 
   const [model, setModel] = useState("");
   const [confidence, setConfidence] = useState("");
@@ -50,6 +52,19 @@ export default function Admin() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin", "users"] }); toast.show("User updated", "success"); },
     onError: (e: any) => toast.show(e?.message ?? "Failed", "error"),
   });
+  const savePlan = useMutation({
+    mutationFn: ({ key, body }: { key: string; body: any }) => api.patch(`/admin/plans/${key}`, body),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin", "plans"] }); toast.show("Plan saved", "success"); },
+    onError: (e: any) => toast.show(e?.message ?? "Failed", "error"),
+  });
+  const createPlan = useMutation({
+    mutationFn: (body: any) => api.post("/admin/plans", body),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin", "plans"] }); setNewKey(""); setNewName(""); toast.show("Plan created", "success"); },
+    onError: (e: any) => toast.show(e?.message ?? "Failed", "error"),
+  });
+  const [newKey, setNewKey] = useState("");
+  const [newName, setNewName] = useState("");
+  const [expandedPlan, setExpandedPlan] = useState<string | null>(null);
 
   if (!isAdmin) {
     return (
@@ -70,7 +85,7 @@ export default function Admin() {
     <View style={s.root}>
       <ScreenHeader title="Super Admin" onBack={() => router.back()} />
       <View style={s.tabs}>
-        {(["overview", "ai", "users", "system"] as Tab[]).map((t) => (
+        {(["overview", "ai", "plans", "users", "system"] as Tab[]).map((t) => (
           <Pressable key={t} testID={`admin-tab-${t}`} onPress={() => setTab(t)} style={[s.tab, tab === t && { backgroundColor: colors.brandPrimary }]}>
             <Text style={[s.tabText, { color: tab === t ? colors.onBrandPrimary : colors.onSurfaceTertiary }]}>{t[0].toUpperCase() + t.slice(1)}</Text>
           </Pressable>
@@ -89,8 +104,22 @@ export default function Admin() {
               <Stat label="Pending reviews" value={dashboard.data.pending_reviews} icon="shield-checkmark" />
             </View>
             <Card>
-              <Text style={s.cardTitle}>Users by plan</Text>
-              <View style={{ flexDirection: "row", gap: spacing.md, marginTop: spacing.sm }}>
+              <Text style={s.cardTitle}>Subscriptions</Text>
+              <View style={{ flexDirection: "row", gap: spacing.xl, marginTop: spacing.sm }}>
+                <View style={{ alignItems: "center" }}>
+                  <Text style={s.bigNum}>{dashboard.data.paid_users ?? 0}</Text>
+                  <Muted style={{ fontSize: 11 }}>Paid</Muted>
+                </View>
+                <View style={{ alignItems: "center" }}>
+                  <Text style={s.bigNum}>{dashboard.data.free_users ?? 0}</Text>
+                  <Muted style={{ fontSize: 11 }}>Free</Muted>
+                </View>
+                <View style={{ alignItems: "center" }}>
+                  <Text style={s.bigNum}>{dashboard.data.temp_premium_users ?? 0}</Text>
+                  <Muted style={{ fontSize: 11 }}>Temp premium</Muted>
+                </View>
+              </View>
+              <View style={{ flexDirection: "row", gap: spacing.md, marginTop: spacing.md, flexWrap: "wrap" }}>
                 {Object.entries(dashboard.data.by_plan).map(([k, v]) => (
                   <View key={k} style={{ alignItems: "center" }}>
                     <Text style={s.bigNum}>{String(v)}</Text>
@@ -99,6 +128,80 @@ export default function Admin() {
                 ))}
               </View>
             </Card>
+          </>
+        ) : null}
+
+        {tab === "plans" ? (
+          <>
+            <Card style={{ gap: spacing.sm }}>
+              <Text style={s.cardTitle}>Create plan</Text>
+              <Input testID="admin-plan-key" label="Key (e.g. business)" value={newKey} onChangeText={setNewKey} autoCapitalize="none" />
+              <Input testID="admin-plan-name" label="Display name" value={newName} onChangeText={setNewName} />
+              <Button testID="admin-plan-create" title="Create plan" onPress={() => newKey.trim() && createPlan.mutate({ key: newKey.trim(), name: newName.trim() || newKey.trim(), display_order: (plans.data?.length ?? 0) })} loading={createPlan.isPending} />
+            </Card>
+            {(plans.data ?? []).map((p) => {
+              const open = expandedPlan === p.key;
+              return (
+                <Card key={p.key} testID={`admin-plan-${p.key}`}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.name}>{p.name} {p.recommended ? "★" : ""}</Text>
+                      <Muted style={{ fontSize: 12 }}>{p.key} · {p.monthly_price_hint || "—"}</Muted>
+                    </View>
+                    <Switch
+                      testID={`admin-plan-active-${p.key}`}
+                      value={!!p.is_active}
+                      onValueChange={(v) => savePlan.mutate({ key: p.key, body: { is_active: v } })}
+                      trackColor={{ true: colors.brandPrimary, false: colors.surfaceTertiary }}
+                      thumbColor={colors.surfaceSecondary}
+                    />
+                  </View>
+                  <View style={{ flexDirection: "row", gap: 8, marginTop: spacing.sm }}>
+                    <Button testID={`admin-plan-recommend-${p.key}`} title={p.recommended ? "Recommended" : "Mark recommended"} variant="secondary" onPress={() => savePlan.mutate({ key: p.key, body: { recommended: !p.recommended } })} style={{ flex: 1 }} />
+                    <Button testID={`admin-plan-expand-${p.key}`} title={open ? "Hide features" : "Features"} variant="secondary" onPress={() => setExpandedPlan(open ? null : p.key)} style={{ flex: 1 }} />
+                  </View>
+                  {open ? (
+                    <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
+                      {(features.data ?? []).map((ft) => {
+                        const cfg = (p.features ?? {})[ft.key] ?? { enabled: false, limit: null };
+                        return (
+                          <View key={ft.key} style={s.featRow}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={s.featName}>{ft.name}</Text>
+                              <Muted style={{ fontSize: 11 }}>{ft.key}{ft.global_enabled ? "" : " · OFF (kill switch)"}</Muted>
+                            </View>
+                            <Input
+                              testID={`admin-plan-${p.key}-limit-${ft.key}`}
+                              value={cfg.limit == null ? "" : String(cfg.limit)}
+                              onChangeText={(v) => {
+                                const feats = { ...(p.features ?? {}) };
+                                feats[ft.key] = { enabled: cfg.enabled, limit: v.trim() === "" ? null : parseInt(v) || 0 };
+                                savePlan.mutate({ key: p.key, body: { features: feats } });
+                              }}
+                              placeholder="∞"
+                              keyboardType="numeric"
+                              style={{ width: 64 }}
+                            />
+                            <Switch
+                              testID={`admin-plan-${p.key}-feat-${ft.key}`}
+                              value={!!cfg.enabled}
+                              onValueChange={(v) => {
+                                const feats = { ...(p.features ?? {}) };
+                                feats[ft.key] = { enabled: v, limit: cfg.limit ?? null };
+                                savePlan.mutate({ key: p.key, body: { features: feats } });
+                              }}
+                              trackColor={{ true: colors.brandPrimary, false: colors.surfaceTertiary }}
+                              thumbColor={colors.surfaceSecondary}
+                            />
+                          </View>
+                        );
+                      })}
+                      <Muted style={{ fontSize: 11 }}>Leave the limit blank for unlimited. Changes save instantly.</Muted>
+                    </View>
+                  ) : null}
+                </Card>
+              );
+            })}
           </>
         ) : null}
 
@@ -164,6 +267,35 @@ export default function Admin() {
                   </Pressable>
                 ))}
               </View>
+              <View style={{ flexDirection: "row", gap: 8, marginTop: spacing.sm }}>
+                <Button
+                  testID={`admin-user-grant-${u.id}`}
+                  title="Grant premium 30d"
+                  variant="secondary"
+                  onPress={() => updateUser.mutate({ id: u.id, body: { temp_premium_until: new Date(Date.now() + 30 * 864e5).toISOString() } })}
+                  style={{ flex: 1 }}
+                />
+                {u.temp_premium_until ? (
+                  <Button testID={`admin-user-clear-${u.id}`} title="Clear" variant="secondary" onPress={() => updateUser.mutate({ id: u.id, body: { temp_premium_until: null } })} style={{ flex: 0.6 }} />
+                ) : null}
+              </View>
+              {u.temp_premium_until ? <Muted style={{ fontSize: 11, marginTop: 4 }}>Temp premium until {new Date(u.temp_premium_until).toLocaleDateString()}</Muted> : null}
+              <Text style={[s.label, { marginTop: spacing.sm }]}>Feature overrides</Text>
+              <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+                {(features.data ?? []).slice(0, 10).map((ft) => {
+                  const on = (u.feature_overrides ?? {})[ft.key] === true;
+                  return (
+                    <Pressable
+                      key={ft.key}
+                      testID={`admin-user-ov-${u.id}-${ft.key}`}
+                      onPress={() => updateUser.mutate({ id: u.id, body: { feature_overrides: { ...(u.feature_overrides ?? {}), [ft.key]: !on } } })}
+                      style={[s.ovChip, on && { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary }]}
+                    >
+                      <Text style={[s.ovText, { color: on ? colors.onBrandPrimary : colors.onSurfaceTertiary }]}>{ft.name}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </Card>
           ))
         ) : null}
@@ -210,6 +342,11 @@ const useStyles = makeStyles((colors) => ({
   name: { color: colors.onSurface, fontFamily: fonts.semibold, fontSize: 15 },
   planChip: { paddingHorizontal: 14, height: 32, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceTertiary, borderWidth: 1, borderColor: colors.border },
   planChipText: { fontFamily: fonts.semibold, fontSize: 12, textTransform: "uppercase" },
+  label: { color: colors.onSurfaceTertiary, fontFamily: fonts.medium, fontSize: 12 },
+  featRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 },
+  featName: { color: colors.onSurface, fontFamily: fonts.medium, fontSize: 13.5 },
+  ovChip: { paddingHorizontal: 10, height: 28, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceTertiary, borderWidth: 1, borderColor: colors.border },
+  ovText: { fontFamily: fonts.medium, fontSize: 11 },
   sysRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 12 },
   sysLabel: { color: colors.onSurface, fontFamily: fonts.medium, fontSize: 14, textTransform: "capitalize" },
   sysVal: { fontFamily: fonts.semibold, fontSize: 13, textTransform: "capitalize" },

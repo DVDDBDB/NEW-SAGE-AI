@@ -119,12 +119,23 @@ async def friend_request(body: dict, user: User = Depends(current_user)):
 
 @router.post("/friends/{item_id}/respond")
 async def friend_respond(item_id: str, body: dict, user: User = Depends(current_user)):
-    action = body.get("action")  # accept | decline
-    doc = await friends.find_one({"_id": item_id, "recipient_id": user.id})
+    action = body.get("action")  # accept | decline | block
+    doc = await friends.find_one({"_id": item_id, "$or": [
+        {"recipient_id": user.id}, {"requester_id": user.id}]})
     if not doc:
         raise HTTPException(404, "Request not found")
+    if action == "block":
+        await friends.update_one({"_id": item_id}, {"$set": {"status": "blocked", "blocked_by": user.id}})
+        return {"ok": True, "status": "blocked"}
+    if doc.get("recipient_id") != user.id:
+        raise HTTPException(403, "Only the recipient can respond")
     status = "accepted" if action == "accept" else "declined"
     await friends.update_one({"_id": item_id}, {"$set": {"status": status}})
+    if status == "accepted":
+        n = Notification(owner_id=doc["requester_id"], type="friend_accepted",
+                         title="Friend request accepted",
+                         body=f"{user.name or user.email} accepted your request")
+        await notifications.insert_one(n.to_mongo())
     return {"ok": True, "status": status}
 
 

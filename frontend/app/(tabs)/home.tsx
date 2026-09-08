@@ -40,6 +40,9 @@ const LIBRARY: { label: string; icon: IoniconName; href: string }[] = [
   { label: "Meetings", icon: "recording-outline", href: "/meetings" },
   { label: "Documents", icon: "document-text-outline", href: "/documents" },
   { label: "Projects", icon: "albums-outline", href: "/(tabs)/projects" },
+  { label: "Contacts", icon: "people-outline", href: "/contacts" },
+  { label: "Friends", icon: "person-circle-outline", href: "/friends" },
+  { label: "Shared", icon: "paper-plane-outline", href: "/shares" },
 ];
 
 export default function Home() {

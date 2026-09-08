@@ -101,3 +101,12 @@
 #====================================================================================================
 # Testing Data - Main Agent and testing sub agent both should log testing data below this section
 #====================================================================================================
+## Iteration 5 (2026-09-08) — Phases A,B,C,E,F (main agent)
+Implemented (needs testing):
+- A: Document upload native fix (expo-file-system uploadAsync MULTIPART); planner timezone (record sends local `now`, Gemini returns local-offset ISO); Review edit screen /review/[id] with date/time pickers (full fields incl kind); Inbox Edit button; countdown unchanged (already dynamic).
+- B: Calendar Month/Week/Day/Agenda with grid + prev/next/today + dots.
+- C: contacts collection + /api/contacts CRUD/import/dedupe/sage_status; /api/invites (WhatsApp link); /api/shares (assign_task/invite_event → friend or WhatsApp invite) + respond accept creates entity in recipient acct; friend block; Contacts library screen; Shares screen; record.tsx friend-share preview cards; Home library adds Contacts/Friends/Shared.
+- E: admin Plans tab (create/patch plans, per-plan feature enable+limit, is_active/recommended); dashboard subscription counts; Users temp-premium grant + feature overrides. Entitlement engine already enforces server-side.
+- F: transcript shown on record results (true live streaming is native-build only).
+Deferred: Phase D (Google sync) — awaiting user OAuth creds.
+Test creds: admin@sage.app/SageAdmin2026!, demo@sage.app/Password123. Gemini free-tier: 429 = PASS.

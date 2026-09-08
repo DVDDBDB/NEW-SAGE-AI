@@ -43,13 +43,18 @@ async def dashboard(admin: User = Depends(require_admin)):
     total_users = await users.count_documents({})
     active_users = await users.count_documents({"is_active": True})
     by_plan = {}
-    for key in ("free", "plus", "pro"):
+    plan_keys = [d["_id"] async for d in plans_coll.find({}, {"_id": 1})] or ["free", "plus", "pro"]
+    for key in plan_keys:
         by_plan[key] = await users.count_documents({"plan_key": key})
+    paid_users = await users.count_documents({"plan_key": {"$ne": "free"}})
+    temp_premium = await users.count_documents({"temp_premium_until": {"$gt": now_utc()}})
     usage_agg = {}
     async for row in usage.aggregate([{"$group": {"_id": "$metric", "total": {"$sum": "$count"}}}]):
         usage_agg[row["_id"]] = row["total"]
     return {
         "users": total_users, "active_users": active_users, "by_plan": by_plan,
+        "paid_users": paid_users, "free_users": total_users - paid_users,
+        "temp_premium_users": temp_premium,
         "projects": await projects.count_documents({"deleted_at": None}),
         "tasks": await tasks.count_documents({"deleted_at": None}),
         "meetings": await meetings.count_documents({"deleted_at": None}),

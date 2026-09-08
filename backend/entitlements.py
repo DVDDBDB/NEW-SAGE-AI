@@ -116,6 +116,13 @@ def _period() -> str:
     return f"{d.year}-{d.month:02d}"
 
 
+def _as_utc(dt):
+    """Normalize a possibly TZ-naive datetime (from Mongo) to TZ-aware UTC."""
+    if not dt:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
 async def has_feature(user: User, key: str) -> bool:
     """True if the user is entitled to a feature right now."""
     feat = await get_feature(key)
@@ -126,7 +133,7 @@ async def has_feature(user: User, key: str) -> bool:
         return bool(user.feature_overrides[key])
     # temporary premium => treat as pro
     plan_key = user.plan_key
-    if user.temp_premium_until and user.temp_premium_until > now_utc():
+    if _as_utc(user.temp_premium_until) and _as_utc(user.temp_premium_until) > now_utc():
         plan_key = "pro"
     plan = await get_plan(plan_key)
     if not plan:
@@ -137,7 +144,7 @@ async def has_feature(user: User, key: str) -> bool:
 
 async def _limit_for(user: User, key: str):
     plan_key = user.plan_key
-    if user.temp_premium_until and user.temp_premium_until > now_utc():
+    if _as_utc(user.temp_premium_until) and _as_utc(user.temp_premium_until) > now_utc():
         plan_key = "pro"
     plan = await get_plan(plan_key)
     entry = (plan.get("features") or {}).get(key) if plan else None
@@ -185,7 +192,7 @@ async def check_and_reserve(user: User, feature_key: str) -> str:
 
 async def entitlement_snapshot(user: User) -> dict:
     plan_key = user.plan_key
-    if user.temp_premium_until and user.temp_premium_until > now_utc():
+    if _as_utc(user.temp_premium_until) and _as_utc(user.temp_premium_until) > now_utc():
         plan_key = "pro"
     plan = await get_plan(plan_key) or {}
     out = {"plan_key": plan_key, "plan_name": plan.get("name", plan_key), "features": {}, "usage": {}}

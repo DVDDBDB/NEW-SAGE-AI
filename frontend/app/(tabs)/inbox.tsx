@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,6 +22,7 @@ export default function Inbox() {
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
   const toast = useToast();
+  const router = useRouter();
   const [tab, setTab] = useState<Tab>("reviews");
   const [rstatus, setRstatus] = useState<RStatus>("pending");
 
@@ -131,6 +133,10 @@ export default function Inbox() {
                         <Pressable testID={`reject-${r.id}`} onPress={() => reject.mutate(r.id)} style={[s.actBtn, { backgroundColor: colors.surfaceTertiary }]}>
                           <Icon name="close" size={16} color={colors.onSurface} />
                           <Text style={[s.actText, { color: colors.onSurface }]}>Reject</Text>
+                        </Pressable>
+                        <Pressable testID={`edit-${r.id}`} onPress={() => router.push(`/review/${r.id}`)} style={[s.actBtn, { backgroundColor: colors.surfaceTertiary }]}>
+                          <Icon name="create-outline" size={16} color={colors.onSurface} />
+                          <Text style={[s.actText, { color: colors.onSurface }]}>Edit</Text>
                         </Pressable>
                         <Pressable testID={`approve-${r.id}`} onPress={() => approve.mutate(r.id)} style={[s.actBtn, { backgroundColor: colors.brandPrimary }]}>
                           <Icon name="checkmark" size={16} color={colors.onBrandPrimary} />

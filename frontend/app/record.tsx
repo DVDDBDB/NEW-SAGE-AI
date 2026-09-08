@@ -2,8 +2,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { RecordingPresets, useAudioRecorder, useAudioRecorderState } from "expo-audio";
 import * as Haptics from "expo-haptics";
+import dayjs from "dayjs";
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, ScrollView, Text, View } from "react-native";
+import { Linking, Pressable, ScrollView, Share, Text, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -31,6 +32,8 @@ const ACTION_META: Record<string, { icon: IoniconName; label: string }> = {
   complete_task: { icon: "checkmark-done", label: "Complete task" },
   modify_task: { icon: "create", label: "Modify task" },
   reschedule_event: { icon: "calendar", label: "Reschedule" },
+  assign_task: { icon: "person-add", label: "Task for friend" },
+  invite_event: { icon: "people", label: "Invite to event" },
 };
 const SENS: Record<string, number> = { fast: 900, normal: 1500, relaxed: 2600 };
 const WHENS: { key: Parameters<typeof quickWhen>[0]; label: string }[] = [
@@ -64,6 +67,8 @@ export default function Record() {
   const [reviews, setReviews] = useState<any[]>([]);
   const [actions, setActions] = useState<any[]>([]);
   const [edits, setEdits] = useState<Record<string, any>>({});
+  const [shareState, setShareState] = useState<Record<string, any>>({});
+  const [sentShares, setSentShares] = useState<Record<string, string>>({});
   const startedAt = useRef(0);
   const hasSpoken = useRef(false);
   const lastLoud = useRef(0);
@@ -145,7 +150,7 @@ export default function Record() {
     setText(command);
     setPhase("processing");
     try {
-      const res = await api.post<{ summary: string; reviews: any[]; actions: any[] }>("/ai/plan", { text: command });
+      const res = await api.post<{ summary: string; reviews: any[]; actions: any[] }>("/ai/plan", { text: command, now: dayjs().format() });
       setSummary(res.summary || "");
       setReviews(res.reviews || []);
       setActions(res.actions || []);
@@ -219,6 +224,30 @@ export default function Record() {
     toast.show("Open the relevant tab to finish this", "info");
   };
 
+  const sendShare = async (a: any) => {
+    const st = shareState[a.id] ?? {};
+    const type = a.intent === "assign_task" ? "task" : "event";
+    const name = (st.recipient ?? (a.recipients?.[0] || a.contact || "")).trim();
+    if (!name) { toast.show("Add who this is for", "info"); return; }
+    const payload: any = { title: (st.title ?? a.title) || "Untitled", description: a.description || "" };
+    if (type === "task") { payload.due_at = a.due_at || null; payload.priority = a.priority || "medium"; }
+    else { payload.start_at = a.start_at || null; payload.end_at = a.end_at || null; payload.location = a.location || ""; payload.remind_at = a.remind_at || null; }
+    try {
+      const res = await api.post<any>("/shares", { type, recipient: { name }, payload });
+      if (res.whatsapp) {
+        setSentShares((c) => ({ ...c, [a.id]: "invite" }));
+        Linking.openURL(`https://wa.me/?text=${encodeURIComponent(res.whatsapp.text)}`).catch(() => Share.share({ message: res.whatsapp.text }));
+        toast.show(`${name} isn't on Sage yet — opening WhatsApp invite`, "info");
+      } else {
+        setSentShares((c) => ({ ...c, [a.id]: "sent" }));
+        toast.show(`Sent to ${name}`, "success");
+      }
+      qc.invalidateQueries({ queryKey: ["shares"] });
+    } catch (e) {
+      toast.show(e instanceof ApiError ? e.message : "Failed to send", "error");
+    }
+  };
+
   const whenLabel = (p: any) => calendarLabel(p.due_at || p.start_at || p.remind_at);
   const level = Math.max(0, Math.min(1, ((state.metering ?? -60) + 60) / 45));
 
@@ -263,6 +292,12 @@ export default function Record() {
       ) : (
         <>
           <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.md }} keyboardShouldPersistTaps="handled">
+            {text ? (
+              <View style={s.transcript} testID="record-transcript">
+                <Muted style={{ fontSize: 11, letterSpacing: 0.5 }}>TRANSCRIPT</Muted>
+                <Body style={{ marginTop: 4, fontSize: 14 }}>{text}</Body>
+              </View>
+            ) : null}
             {summary ? (
               <View style={[s.summary, { backgroundColor: colors.brandTertiary }]}>
                 <Icon name="sparkles" size={16} color={colors.onBrandTertiary} />
@@ -338,8 +373,43 @@ export default function Record() {
               );
             })}
 
-            {actions.length ? <Text style={s.proposedTitle}>Actions</Text> : null}
-            {actions.map((a) => {
+            {actions.filter((a) => a.intent === "assign_task" || a.intent === "invite_event").length ? (
+              <Text style={s.proposedTitle}>For your friends</Text>
+            ) : null}
+            {actions.filter((a) => a.intent === "assign_task" || a.intent === "invite_event").map((a) => {
+              const st = shareState[a.id] ?? {};
+              const isTask = a.intent === "assign_task";
+              const sent = sentShares[a.id];
+              const recipient = st.recipient ?? (a.recipients?.[0] || a.contact || "");
+              const setSt = (k: string, v: any) => setShareState((c) => ({ ...c, [a.id]: { ...c[a.id], [k]: v } }));
+              return (
+                <View key={a.id} testID={`share-card-${a.intent}`} style={[s.item, { borderColor: sent ? colors.success : colors.border }]}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                    <View style={[s.kind, { backgroundColor: colors.surfaceTertiary }]}>
+                      <Icon name={isTask ? "person-add" : "people"} size={18} color={colors.brandPrimary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.kindTag}>{isTask ? "Task for a friend" : "Event invite"}</Text>
+                      {whenLabel(a) ? <Muted style={{ fontSize: 12 }}>{whenLabel(a)}</Muted> : null}
+                    </View>
+                    {sent ? <Badge label={sent === "invite" ? "Invite sent" : "Sent"} tone="success" /> : null}
+                  </View>
+                  {!sent ? (
+                    <View style={{ gap: spacing.sm, marginTop: spacing.md }}>
+                      <Input testID={`share-recipient-${a.id}`} label="To" value={recipient} onChangeText={(v) => setSt("recipient", v)} placeholder="Friend's name" autoCapitalize="words" />
+                      <Input testID={`share-title-${a.id}`} label={isTask ? "Task" : "Event"} value={st.title ?? a.title} onChangeText={(v) => setSt("title", v)} />
+                      <View style={{ flexDirection: "row", gap: spacing.sm }}>
+                        <Button testID={`share-cancel-${a.id}`} title="Cancel" variant="secondary" onPress={() => setActions((cur) => cur.filter((x) => x.id !== a.id))} style={{ flex: 1 }} />
+                        <Button testID={`share-send-${a.id}`} title={isTask ? "Send task" : "Send invite"} icon="paper-plane" onPress={() => sendShare(a)} style={{ flex: 1.4 }} />
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+
+            {actions.filter((a) => a.intent !== "assign_task" && a.intent !== "invite_event").length ? <Text style={s.proposedTitle}>Actions</Text> : null}
+            {actions.filter((a) => a.intent !== "assign_task" && a.intent !== "invite_event").map((a) => {
               const meta = ACTION_META[a.intent] ?? { icon: "flash" as IoniconName, label: a.intent };
               const label = a.intent === "search" ? `Search: ${a.query || a.title || ""}`
                 : a.intent === "music" ? `Play: ${a.music_query || a.title || ""}`
@@ -399,6 +469,7 @@ const useStyles = makeStyles((colors) => ({
   levelFill: { height: 6, borderRadius: 3 },
   footer: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border },
   summary: { flexDirection: "row", gap: 10, padding: spacing.lg, borderRadius: radius.lg },
+  transcript: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceTertiary },
   proposedTitle: { color: colors.onSurface, fontFamily: fonts.semibold, fontSize: 16, marginTop: spacing.sm },
   item: { padding: spacing.md, borderRadius: radius.lg, borderWidth: 1.5, backgroundColor: colors.surfaceSecondary, flexDirection: "column", gap: 0 },
   kind: { width: 40, height: 40, borderRadius: radius.md, alignItems: "center", justifyContent: "center" },

@@ -82,6 +82,15 @@ Enforce roles + quotas server-side. Never fake AI results when unconfigured.
 - Subscriptions require store product configuration (no live billing yet).
 - Google integrations require OAuth client credentials.
 
+### Iteration 5 (2026-09-08) — Phases A/B/C/E/F
+- **A — Bug fixes**: Document upload rewritten to `expo-file-system` uploadAsync MULTIPART on native (fixes "Unsupported FormDataPart"); web keeps fetch+Blob. Planner timezone: Record sends local `now` (with offset) and Gemini returns local-offset ISO (no more UTC drift on "tomorrow 4 PM"). New `/review/[id]` full editor with real date & time pickers (`@react-native-community/datetimepicker`, cross-platform via `src/ui/datetime.tsx`) — edit Type/Title/Description/Date/Time/End/Reminder/Location/Contact/People/Priority/Project then Approve/Reject; Inbox gets an Edit button. Countdown already dynamic (created_at + review minutes). [tested]
+- **B — Calendar**: Month grid (7-col, weekday headers, per-day dots for events/tasks/reminders) + Week + Day + Agenda, with prev/next/Today and month label; tap a day to see its items. [tested]
+- **C — Contacts/Friends/AI sharing**: `contacts` collection + `/api/contacts` CRUD/import(dedupe)/sage_status; `/api/invites` (WhatsApp deep link via WEB_APP_URL); `/api/shares` assign_task/invite_event → Sage friend (accept creates entity in recipient acct) or WhatsApp invite for non-Sage; friend block; server-side owner scoping. Screens: Contacts library (search/filter/import/add/actions/invite), Shares (incoming/outgoing accept/decline/maybe/complete), record.tsx friend-share preview cards ("Ask Pranali to…"). Home library adds Contacts/Friends/Shared. Device-contacts import = native-only. [tested]
+- **E — Subscription Admin**: Admin Plans tab (create/patch plans, per-plan feature enable + usage limit, is_active/recommended); dashboard paid/free/temp-premium counts; Users temp-premium grant + per-feature overrides. Entitlement engine enforces server-side (kill switch, plan feature, monthly quota, override, temp-premium). [tested]
+- **F — Transcript**: recognized/typed command shown on Record results. True live-streaming transcription is native-build only (documented). [tested]
+- **Fix**: MongoDB client now `tz_aware=True` + `_as_utc()` guards in entitlements — resolves offset-naive vs aware 500 that hit AI endpoints once a user had temp_premium.
+- **Deferred**: Phase D (Google Calendar/Tasks/Contacts two-way sync) — awaiting user's Google OAuth Web client credentials.
+
 ## Next tasks
 Google Calendar OAuth sync → email provider → RevenueCat → dedicated web/admin layouts.
 

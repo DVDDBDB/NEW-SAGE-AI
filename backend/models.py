@@ -266,6 +266,42 @@ class Notification(BaseDocument):
     data: dict = Field(default_factory=dict)
 
 
+class Contact(BaseDocument):
+    owner_id: str
+    name: str = ""
+    phone: str = ""
+    email: str = ""
+    source: str = "manual"  # manual | device | google | sage_friend
+    external_id: str = ""  # device/google contact id for dedupe
+    sage_user_id: Optional[str] = None  # set if matched to a Sage account
+    favorite: bool = False
+    archived: bool = False
+    notes: str = ""
+
+
+class Share(BaseDocument):
+    owner_id: str  # sender
+    type: str  # task | event
+    recipient_user_id: Optional[str] = None  # set if recipient is on Sage
+    recipient_name: str = ""
+    recipient_contact_id: Optional[str] = None
+    payload: dict = Field(default_factory=dict)
+    status: str = "sent"  # sent | accepted | declined | maybe | in_progress | completed
+    channel: str = "sage"  # sage | whatsapp
+    created_entity_id: Optional[str] = None  # entity created in recipient account
+    note: str = ""
+
+
+class Invite(BaseDocument):
+    owner_id: str  # inviter
+    token: str
+    name: str = ""
+    phone: str = ""
+    contact_id: Optional[str] = None
+    accepted_by: Optional[str] = None
+    status: str = "sent"  # sent | accepted
+
+
 class Suggestion(BaseDocument):
     owner_id: str
     title: str
