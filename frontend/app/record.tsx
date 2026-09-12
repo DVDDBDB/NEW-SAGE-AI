@@ -4,7 +4,7 @@ import { RecordingPresets, useAudioRecorder, useAudioRecorderState } from "expo-
 import * as Haptics from "expo-haptics";
 import dayjs from "dayjs";
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, ScrollView, Share, Text, View } from "react-native";
+import { Linking, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -12,6 +12,7 @@ import { api, ApiError } from "@/src/api";
 import { ensureRecordingReady, readAudioAsBase64 } from "@/src/audio";
 import { useAuth } from "@/src/auth";
 import { calendarLabel, quickWhen } from "@/src/format";
+import { useLiveTranscription } from "@/src/speech";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { Badge, Body, Button, Input, Muted } from "@/src/ui/kit";
 import { Icon, type IoniconName } from "@/src/ui/icon";
@@ -57,6 +58,9 @@ export default function Record() {
   const settings = user?.settings ?? {};
   const autoStop = settings.auto_stop !== false;
   const silenceMs = SENS[settings.auto_stop_sensitivity as string] ?? SENS.normal;
+  const liveEnabled = settings.live_transcript !== false;
+  const live = useLiveTranscription(settings.voice_language as string);
+  const [picker, setPicker] = useState<{ action: any; kind: "call" | "whatsapp"; matches: any[] } | null>(null);
 
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
   const state = useAudioRecorderState(recorder, 150);
@@ -81,7 +85,10 @@ export default function Record() {
   // Auto-start listening on open.
   useEffect(() => {
     startListening();
-    return () => { recorder.stop().catch(() => {}); };
+    return () => {
+      recorder.stop().catch(() => {});
+      live.stop().catch(() => {});
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -111,6 +118,7 @@ export default function Record() {
       recorder.record();
       startedAt.current = Date.now();
       setPhase("listening");
+      if (liveEnabled && live.supported) live.start().catch(() => {});
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
     } catch {
       toast.show("Type your command below", "info");
@@ -123,6 +131,19 @@ export default function Record() {
     setPhase("processing");
     try {
       await recorder.stop();
+    } catch {
+      /* ignore */
+    }
+    let sttText = "";
+    if (liveEnabled && live.supported) {
+      try {
+        sttText = await live.stop();
+      } catch {
+        sttText = "";
+      }
+    }
+    if (sttText) return process(sttText);
+    try {
       const uri = recorder.uri;
       if (!uri) return process("");
       const seconds = Math.round((Date.now() - startedAt.current) / 1000);
@@ -166,6 +187,7 @@ export default function Record() {
   const submitTyped = async () => {
     if (!text.trim()) return;
     try { await recorder.stop(); } catch { /* ignore */ }
+    live.stop().catch(() => {});
     process(text);
   };
 
@@ -205,23 +227,62 @@ export default function Record() {
     }
   };
 
+  const openCall = (phone: string) =>
+    Linking.openURL(`tel:${String(phone).replace(/[^\d+]/g, "")}`).catch(() => toast.show("Cannot open dialer", "error"));
+  const openWhatsApp = (phone: string, message?: string) => {
+    const num = String(phone).replace(/[^\d]/g, "");
+    const url = `https://wa.me/${num}${message ? `?text=${encodeURIComponent(message)}` : ""}`;
+    Linking.openURL(url).catch(() => toast.show("Cannot open WhatsApp", "error"));
+  };
+
+  const handleContactAction = async (a: any, kind: "call" | "whatsapp") => {
+    const rawPhone = String(a.phone || "").replace(/[^\d+]/g, "");
+    if (rawPhone) {
+      kind === "call" ? openCall(rawPhone) : openWhatsApp(rawPhone, a.message);
+      return;
+    }
+    const query = String(a.contact || a.recipients?.[0] || "").trim();
+    if (!query) {
+      if (kind === "whatsapp") router.push(`/compose?channel=whatsapp&recipient=&body=${encodeURIComponent(a.message || "")}`);
+      else toast.show("Who should I call? Add a name or number.", "info");
+      return;
+    }
+    let matches: any[] = [];
+    try {
+      const res = await api.get<{ matches: any[] }>(`/contacts/resolve?query=${encodeURIComponent(query)}&channel=${kind}`);
+      matches = (res.matches || []).filter((m) => m.phone);
+    } catch {
+      matches = [];
+    }
+    if (matches.length === 1) {
+      kind === "call" ? openCall(matches[0].phone) : openWhatsApp(matches[0].phone, a.message);
+    } else if (matches.length > 1) {
+      setPicker({ action: a, kind, matches });
+    } else if (kind === "whatsapp") {
+      router.push(`/compose?channel=whatsapp&recipient=${encodeURIComponent(query)}&body=${encodeURIComponent(a.message || "")}`);
+    } else {
+      toast.show(`No number saved for ${query}. Add them in Contacts to call by name.`, "info");
+    }
+  };
+
   const executeAction = (a: any) => {
     const enc = encodeURIComponent;
     if (a.intent === "search") return router.replace(`/search?q=${enc(a.query || a.title || "")}`);
-    if (a.intent === "whatsapp") return router.push(`/compose?channel=whatsapp&recipient=${enc(a.phone || a.contact || "")}&body=${enc(a.message || "")}`);
+    if (a.intent === "whatsapp") return handleContactAction(a, "whatsapp");
     if (a.intent === "email") return router.push(`/compose?channel=email&recipient=${enc(a.contact || "")}&subject=${enc(a.subject || "")}&body=${enc(a.message || "")}`);
-    if (a.intent === "call") {
-      const phone = String(a.phone || "").replace(/[^\d+]/g, "");
-      if (phone) Linking.openURL(`tel:${phone}`).catch(() => toast.show("Cannot open dialer", "error"));
-      else toast.show(`Add a number for ${a.contact || "this contact"} to place the call`, "info");
-      return;
-    }
+    if (a.intent === "call") return handleContactAction(a, "call");
     if (a.intent === "music") {
       const q = enc(a.music_query || a.title || "");
       Linking.openURL(`https://music.youtube.com/search?q=${q}`).catch(() => toast.show("Cannot open music", "error"));
       return;
     }
     toast.show("Open the relevant tab to finish this", "info");
+  };
+
+  const pickContact = (m: any) => {
+    if (!picker) return;
+    picker.kind === "call" ? openCall(m.phone) : openWhatsApp(m.phone, picker.action?.message);
+    setPicker(null);
   };
 
   const sendShare = async (a: any) => {
@@ -271,6 +332,12 @@ export default function Record() {
               {phase === "listening" ? (
                 <View style={s.levelTrack}>
                   <View style={[s.levelFill, { width: `${Math.round(level * 100)}%`, backgroundColor: colors.brandPrimary }]} />
+                </View>
+              ) : null}
+              {live.supported && live.transcript ? (
+                <View style={s.liveBox} testID="record-live-transcript">
+                  <Muted style={{ fontSize: 11, letterSpacing: 0.5 }}>LIVE</Muted>
+                  <Body style={{ marginTop: 4, fontSize: 15, textAlign: "center" }}>{live.transcript}</Body>
                 </View>
               ) : null}
             </View>
@@ -446,6 +513,27 @@ export default function Record() {
           </View>
         </>
       )}
+
+      {picker ? (
+        <View style={s.pickerOverlay} testID="contact-picker">
+          <Pressable style={s.pickerBackdrop} onPress={() => setPicker(null)} />
+          <View style={[s.pickerSheet, { paddingBottom: insets.bottom + spacing.lg }]}>
+            <Text style={s.proposedTitle}>{picker.kind === "call" ? "Call which contact?" : "Message which contact?"}</Text>
+            <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
+              {picker.matches.map((m) => (
+                <Pressable key={m.id} testID={`picker-${m.id}`} onPress={() => pickContact(m)} style={s.pickerRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.itemTitle}>{m.name || m.phone}</Text>
+                    <Muted style={{ fontSize: 12 }}>{m.phone}</Muted>
+                  </View>
+                  <Icon name={picker.kind === "call" ? "call" : "logo-whatsapp"} size={18} color={colors.brandPrimary} />
+                </Pressable>
+              ))}
+            </View>
+            <Button testID="picker-cancel" title="Cancel" variant="secondary" onPress={() => setPicker(null)} style={{ marginTop: spacing.md }} />
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -476,4 +564,9 @@ const useStyles = makeStyles((colors) => ({
   itemTitle: { color: colors.onSurface, fontFamily: fonts.semibold, fontSize: 15 },
   kindTag: { color: colors.brandPrimary, fontFamily: fonts.semibold, fontSize: 12, textTransform: "capitalize" },
   fieldLabel: { color: colors.onSurfaceTertiary, fontFamily: fonts.medium, fontSize: 12.5 },
+  liveBox: { marginTop: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceTertiary, alignItems: "center", maxWidth: 320 },
+  pickerOverlay: { ...StyleSheet.absoluteFillObject, justifyContent: "flex-end" },
+  pickerBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.45)" },
+  pickerSheet: { backgroundColor: colors.surface, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing.lg, borderTopWidth: 1, borderColor: colors.border },
+  pickerRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
 }));

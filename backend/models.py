@@ -77,6 +77,7 @@ class User(BaseDocument):
     email: EmailStr
     password_hash: str
     name: str = ""
+    phone: str = ""
     role: str = ROLE_USER
     is_active: bool = True
     plan_key: str = "free"
@@ -91,6 +92,7 @@ class UserPublic(BaseModel):
     id: str
     email: EmailStr
     name: str
+    phone: str = ""
     role: str
     plan_key: str
     is_active: bool
@@ -102,7 +104,7 @@ class UserPublic(BaseModel):
 
 def user_public(u: User) -> dict:
     return UserPublic(
-        id=u.id, email=u.email, name=u.name, role=u.role, plan_key=u.plan_key,
+        id=u.id, email=u.email, name=u.name, phone=u.phone, role=u.role, plan_key=u.plan_key,
         is_active=u.is_active, settings=u.settings, google_connected=u.google_connected,
         feature_overrides=u.feature_overrides, created_at=u.created_at,
     ).model_dump()
@@ -224,6 +226,12 @@ class Meeting(BaseDocument):
     risks: list[str] = Field(default_factory=list)
     action_items: list[dict] = Field(default_factory=list)
     bookmarks: list[dict] = Field(default_factory=list)
+    audio_path: str = ""  # object-storage key of the original recording
+    audio_mime: str = ""
+    expires_at: Optional[datetime] = None  # original recording auto-delete date
+    kept: bool = False  # user chose "Keep saved" (skip auto-delete)
+    file_deleted: bool = False
+    retain_transcript: bool = True
 
 
 class Document(BaseDocument):
@@ -239,6 +247,9 @@ class Document(BaseDocument):
     file_name: str = ""
     size: int = 0
     status: str = "ready"
+    expires_at: Optional[datetime] = None  # original file auto-delete date
+    kept: bool = False
+    file_deleted: bool = False
 
 
 class Review(BaseDocument):

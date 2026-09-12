@@ -25,6 +25,7 @@ friends = db.friends
 contacts = db.contacts
 shares = db.shares
 invites = db.invites
+revisions = db.revisions
 audit_logs = db.audit_logs
 app_config = db.app_config
 suggestions = db.suggestions

@@ -2,10 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, Switch, Text, View } from "react-native";
 
 import { api, getToken } from "@/src/api";
-import { fmtDateTime } from "@/src/format";
+import { fmtDate, fmtDateTime } from "@/src/format";
+import { shareFile } from "@/src/share";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { fileUri } from "@/src/upload";
 import { Badge, Body, Button, Card, Muted } from "@/src/ui/kit";
@@ -42,8 +43,28 @@ export default function DocumentDetail() {
     onError: (e: any) => toast.show(e?.message ?? "Failed", "error"),
   });
 
+  const keep = useMutation({
+    mutationFn: (kept: boolean) => api.post(`/documents/${id}/keep`, { kept }),
+    onSuccess: (_res, kept) => {
+      qc.invalidateQueries({ queryKey: ["document", id] });
+      qc.invalidateQueries({ queryKey: ["documents"] });
+      toast.show(kept ? "Saved — won't auto-delete" : "Will auto-delete after 30 days", "success");
+    },
+    onError: (e: any) => toast.show(e?.message ?? "Failed", "error"),
+  });
+
   const isImage = (data?.mime_type || "").startsWith("image/");
   const uri = data?.storage_path ? fileUri(data.storage_path, token) : "";
+  const fileGone = !!data?.file_deleted;
+
+  const onShare = async () => {
+    if (data?.storage_path && !fileGone) {
+      const ok = await shareFile(uri, data.file_name || `${data.title || "document"}`, data.mime_type);
+      if (!ok) toast.show("Couldn't share this file", "error");
+    } else {
+      toast.show("The original file is no longer available to share", "info");
+    }
+  };
 
   return (
     <View style={s.root}>
@@ -51,9 +72,14 @@ export default function DocumentDetail() {
         title={data?.title ?? "Document"}
         onBack={() => router.back()}
         right={
-          <Pressable testID="doc-delete" onPress={() => remove.mutate()} hitSlop={10} style={s.iconBtn}>
-            <Icon name="trash-outline" size={20} color={colors.error} />
-          </Pressable>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Pressable testID="doc-share" onPress={onShare} hitSlop={10} style={s.iconBtn}>
+              <Icon name="share-outline" size={20} color={colors.onSurface} />
+            </Pressable>
+            <Pressable testID="doc-delete" onPress={() => remove.mutate()} hitSlop={10} style={s.iconBtn}>
+              <Icon name="trash-outline" size={20} color={colors.error} />
+            </Pressable>
+          </View>
         }
       />
       <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.md }}>
@@ -61,7 +87,17 @@ export default function DocumentDetail() {
           <ActivityIndicator color={colors.brandPrimary} style={{ marginTop: 40 }} />
         ) : (
           <>
-            {uri ? (
+            {fileGone ? (
+              <Card testID="doc-file-deleted">
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                  <Icon name="cloud-offline-outline" size={22} color={colors.muted} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.blockTitle}>Original removed</Text>
+                    <Muted style={{ fontSize: 12 }}>The file was auto-deleted after 30 days. Extracted details are kept below.</Muted>
+                  </View>
+                </View>
+              </Card>
+            ) : uri ? (
               isImage ? (
                 <Image testID="doc-image" source={{ uri }} style={s.image} contentFit="contain" transition={150} />
               ) : (
@@ -75,6 +111,27 @@ export default function DocumentDetail() {
                   <Muted style={{ fontSize: 12 }}>{data.file_name}</Muted>
                 </Pressable>
               )
+            ) : null}
+
+            {data.expires_at && !fileGone ? (
+              <Card testID="doc-retention">
+                <View style={s.keepRow}>
+                  <Icon name={data.kept ? "lock-closed" : "hourglass-outline"} size={20} color={data.kept ? colors.brandPrimary : colors.warning} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.blockTitle}>{data.kept ? "Kept — won't expire" : "Keep saved"}</Text>
+                    <Muted style={{ fontSize: 12 }}>
+                      {data.kept ? "This file is retained indefinitely." : `Original auto-deletes on ${fmtDate(data.expires_at)}. Turn on to keep it.`}
+                    </Muted>
+                  </View>
+                  <Switch
+                    testID="doc-keep-toggle"
+                    value={!!data.kept}
+                    onValueChange={(v) => keep.mutate(v)}
+                    trackColor={{ true: colors.brandPrimary, false: colors.surfaceTertiary }}
+                    thumbColor={colors.surfaceSecondary}
+                  />
+                </View>
+              </Card>
             ) : null}
 
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -123,6 +180,7 @@ const useStyles = makeStyles((colors) => ({
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceTertiary },
   image: { width: "100%", height: 300, borderRadius: radius.lg, backgroundColor: colors.surfaceTertiary },
   fileBox: { alignItems: "center", justifyContent: "center", gap: 8 },
+  keepRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   blockTitle: { color: colors.onSurface, fontFamily: fonts.semibold, fontSize: 15 },
   val: { flex: 1, textAlign: "right", color: colors.onSurface, fontFamily: fonts.medium, fontSize: 13 },
 }));

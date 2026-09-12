@@ -15,6 +15,7 @@ from db import (
     users,
 )
 from models import Notification, User, new_id, now_utc, RV_NEEDS_ATTENTION, RV_PENDING
+from routes_push import send_push
 from security import current_user
 
 router = APIRouter(tags=["misc"])
@@ -97,9 +98,26 @@ async def list_friends(user: User = Depends(current_user)):
 @router.post("/friends/request")
 async def friend_request(body: dict, user: User = Depends(current_user)):
     email = (body.get("email") or "").strip().lower()
-    target = await users.find_one({"email": email})
+    phone = (body.get("phone") or "").strip()
+    target = None
+    if email:
+        target = await users.find_one({"email": email})
+    if not target and phone:
+        digits = "".join(c for c in phone if c.isdigit())[-10:]
+        if digits:
+            target = await users.find_one({"phone": {"$regex": f"{digits}$"}})
     if not target:
-        raise HTTPException(404, "No Sage user with that email")
+        # Not a Sage user — create an invite link so the user can invite them.
+        from db import invites as invites_coll
+        token = new_id()[:10]
+        await invites_coll.insert_one({"_id": new_id(), "owner_id": user.id, "token": token,
+                                       "name": body.get("name", ""), "phone": phone,
+                                       "status": "sent", "created_at": now_utc()})
+        from config import settings as _s
+        base = (_s.web_app_url or "").rstrip("/")
+        link = f"{base}/invite/{token}" if base else f"sage://invite/{token}"
+        text = f"Hi! Join me on Sage — my AI assistant — so we can share tasks and plans: {link}"
+        return {"ok": True, "invite": True, "link": link, "text": text, "phone": phone}
     if target["_id"] == user.id:
         raise HTTPException(400, "You cannot add yourself")
     existing = await friends.find_one({"$or": [
@@ -114,7 +132,13 @@ async def friend_request(body: dict, user: User = Depends(current_user)):
     n = Notification(owner_id=target["_id"], type="friend_request",
                      title="New friend request", body=f"{user.name or user.email} wants to connect")
     await notifications.insert_one(n.to_mongo())
-    return {"ok": True}
+    try:
+        await send_push([target["_id"]], {"title": "New friend request",
+                                          "message": f"{user.name or user.email} wants to connect on Sage",
+                                          "action_url": "/friends"})
+    except Exception:
+        pass
+    return {"ok": True, "invite": False}
 
 
 @router.post("/friends/{item_id}/respond")
@@ -136,6 +160,12 @@ async def friend_respond(item_id: str, body: dict, user: User = Depends(current_
                          title="Friend request accepted",
                          body=f"{user.name or user.email} accepted your request")
         await notifications.insert_one(n.to_mongo())
+        try:
+            await send_push([doc["requester_id"]], {"title": "Friend request accepted",
+                                                    "message": f"{user.name or user.email} is now your Sage friend",
+                                                    "action_url": "/friends"})
+        except Exception:
+            pass
     return {"ok": True, "status": status}
 
 

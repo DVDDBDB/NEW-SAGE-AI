@@ -5,7 +5,7 @@ import { Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { fonts, makeStyles, radius, saveThemeMode, spacing, useTheme, type ThemeMode } from "@/src/theme";
-import { Badge, Muted } from "@/src/ui/kit";
+import { Badge, Button, Input, Muted } from "@/src/ui/kit";
 import { Icon, type IoniconName } from "@/src/ui/icon";
 import { ScreenHeader } from "@/src/ui/screen";
 import { useToast } from "@/src/ui/toast";
@@ -34,8 +34,20 @@ export default function Settings() {
   const toast = useToast();
   const { user, setUser, logout } = useAuth();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [name, setName] = useState(user?.name ?? "");
+  const [phone, setPhone] = useState(user?.phone ?? "");
   const settings = user?.settings ?? {};
   const themeMode = (settings.theme as ThemeMode) ?? "system";
+
+  const saveProfile = async () => {
+    try {
+      const updated = await api.patch("/auth/me", { name: name.trim(), phone: phone.trim() });
+      setUser(updated as any);
+      toast.show("Profile saved", "success");
+    } catch {
+      toast.show("Could not save profile", "error");
+    }
+  };
 
   const patch = async (key: string, value: any) => {
     try {
@@ -95,6 +107,16 @@ export default function Settings() {
             <Badge label={user?.plan_key?.toUpperCase() ?? "FREE"} tone="brand" />
           </View>
         </View>
+
+        {/* Profile */}
+        <Section title="Profile">
+          <View style={{ paddingVertical: spacing.md, gap: spacing.md }}>
+            <Input testID="profile-name" label="Name" value={name} onChangeText={setName} placeholder="Your name" autoCapitalize="words" />
+            <Input testID="profile-phone" label="Phone" value={phone} onChangeText={setPhone} placeholder="+91 98765 43210" keyboardType="numeric" />
+            <Muted style={{ fontSize: 12 }}>Adding your phone lets Sage friends find and connect with you.</Muted>
+            <Button testID="profile-save" title="Save profile" onPress={saveProfile} />
+          </View>
+        </Section>
 
         {/* Appearance */}
         <Section title="Appearance">

@@ -115,7 +115,7 @@ export function Input({
   secureTextEntry?: boolean;
   error?: string;
   multiline?: boolean;
-  keyboardType?: "default" | "email-address" | "numeric";
+  keyboardType?: "default" | "email-address" | "numeric" | "phone-pad";
   autoCapitalize?: "none" | "sentences" | "words";
   testID?: string;
   onSubmitEditing?: () => void;

@@ -1,14 +1,32 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, Switch, Text, View } from "react-native";
 
 import { api } from "@/src/api";
+import { RevisionHistory } from "@/src/components/revision-history";
+import { fmtDate } from "@/src/format";
+import { shareText } from "@/src/share";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
-import { Badge, Body, Button, Card, Muted } from "@/src/ui/kit";
+import { Badge, Body, Button, Card, Input, Muted } from "@/src/ui/kit";
 import { Icon, type IoniconName } from "@/src/ui/icon";
 import { ScreenHeader } from "@/src/ui/screen";
 import { useToast } from "@/src/ui/toast";
+
+function buildSummaryText(m: any): string {
+  const lines: string[] = [m.title || "Meeting"];
+  if (m.summary_short) lines.push("", m.summary_short);
+  const block = (label: string, items?: string[]) => {
+    if (items?.length) lines.push("", `${label}:`, ...items.map((x) => `• ${x}`));
+  };
+  block("Key points", m.key_points);
+  block("Decisions", m.decisions);
+  block("Open questions", m.questions);
+  if (m.action_items?.length) {
+    lines.push("", "Action items:", ...m.action_items.map((a: any) => `• ${a.title}${a.assignee ? ` — ${a.assignee}` : ""}`));
+  }
+  return lines.join("\n");
+}
 
 const SPEAKER_HUES = ["brandPrimary", "info", "warning", "success", "error"] as const;
 function speakerColor(speaker: string, colors: any): string {
@@ -50,6 +68,9 @@ export default function MeetingDetail() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [showTranscript, setShowTranscript] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState("");
+  const [items, setItems] = useState<{ title: string; assignee?: string }[]>([]);
   const toast = useToast();
   const qc = useQueryClient();
 
@@ -57,6 +78,38 @@ export default function MeetingDetail() {
     queryKey: ["meeting", id],
     queryFn: () => api.get(`/meetings/${id}`),
     refetchInterval: (q) => (q.state.data?.status === "processing" ? 3000 : false),
+  });
+
+  useEffect(() => {
+    if (data && !editing) {
+      setTitle(data.title ?? "");
+      setItems((data.action_items ?? []).map((a: any) => ({ title: a.title ?? "", assignee: a.assignee ?? "" })));
+    }
+  }, [data, editing]);
+
+  const keep = useMutation({
+    mutationFn: (kept: boolean) => api.post(`/meetings/${id}/keep`, { kept }),
+    onSuccess: (_r, kept) => {
+      qc.invalidateQueries({ queryKey: ["meeting", id] });
+      qc.invalidateQueries({ queryKey: ["meetings"] });
+      toast.show(kept ? "Saved — recording won't expire" : "Recording auto-deletes after 30 days", "success");
+    },
+    onError: (e: any) => toast.show(e?.message ?? "Failed", "error"),
+  });
+
+  const save = useMutation({
+    mutationFn: () => api.patch(`/meetings/${id}`, {
+      title: title.trim() || "Meeting",
+      action_items: items.filter((it) => it.title.trim()).map((it) => ({ title: it.title.trim(), assignee: (it.assignee || "").trim() })),
+    }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["meeting", id] });
+      qc.invalidateQueries({ queryKey: ["meetings"] });
+      qc.invalidateQueries({ queryKey: ["revisions", "meetings", id] });
+      setEditing(false);
+      toast.show("Saved", "success");
+    },
+    onError: (e: any) => toast.show(e?.message ?? "Failed", "error"),
   });
 
   const followups = useMutation({
@@ -71,7 +124,24 @@ export default function MeetingDetail() {
 
   return (
     <View style={s.root}>
-      <ScreenHeader title={data?.title ?? "Meeting"} onBack={() => router.back()} right={<Badge label={data?.status ?? ""} tone={data?.status === "ready" ? "success" : data?.status === "failed" ? "error" : "warning"} />} />
+      <ScreenHeader
+        title={data?.title ?? "Meeting"}
+        onBack={() => router.back()}
+        right={
+          data?.status === "ready" ? (
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Pressable testID="meeting-share" onPress={() => shareText(buildSummaryText(data), data.title)} hitSlop={10} style={s.iconBtn}>
+                <Icon name="share-outline" size={20} color={colors.onSurface} />
+              </Pressable>
+              <Pressable testID="meeting-edit" onPress={() => setEditing((v) => !v)} hitSlop={10} style={s.iconBtn}>
+                <Icon name={editing ? "close" : "create-outline"} size={20} color={editing ? colors.error : colors.onSurface} />
+              </Pressable>
+            </View>
+          ) : (
+            <Badge label={data?.status ?? ""} tone={data?.status === "failed" ? "error" : "warning"} />
+          )
+        }
+      />
       <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.md }}>
         {!data ? (
           <ActivityIndicator color={colors.brandPrimary} style={{ marginTop: 40 }} />
@@ -90,6 +160,32 @@ export default function MeetingDetail() {
           </Card>
         ) : (
           <>
+            {editing ? (
+              <Card testID="meeting-edit-form">
+                <Input testID="meeting-title-input" label="Title" value={title} onChangeText={setTitle} autoCapitalize="sentences" />
+                <View style={{ height: spacing.md }} />
+                <Text style={s.blockTitle}>Action items</Text>
+                <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
+                  {items.map((it, i) => (
+                    <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <View style={{ flex: 1 }}>
+                        <Input
+                          testID={`meeting-item-${i}`}
+                          value={it.title}
+                          onChangeText={(v) => setItems((cur) => cur.map((x, j) => (j === i ? { ...x, title: v } : x)))}
+                          placeholder="Action item"
+                        />
+                      </View>
+                      <Pressable testID={`meeting-item-remove-${i}`} onPress={() => setItems((cur) => cur.filter((_, j) => j !== i))} hitSlop={8} style={s.iconBtn}>
+                        <Icon name="trash-outline" size={18} color={colors.error} />
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+                <Button testID="meeting-item-add" title="Add action item" icon="add" variant="secondary" onPress={() => setItems((cur) => [...cur, { title: "", assignee: "" }])} style={{ marginTop: spacing.sm }} />
+                <Button testID="meeting-save" title="Save changes" icon="checkmark" onPress={() => save.mutate()} loading={save.isPending} style={{ marginTop: spacing.md }} />
+              </Card>
+            ) : null}
             {data.summary_short ? (
               <Card>
                 <Text style={s.blockTitle}>Summary</Text>
@@ -152,6 +248,36 @@ export default function MeetingDetail() {
                 ) : null}
               </Card>
             ) : null}
+            {data.expires_at && data.audio_path ? (
+              <Card testID="meeting-retention">
+                <View style={s.keepRow}>
+                  <Icon name={data.kept ? "lock-closed" : data.file_deleted ? "cloud-offline-outline" : "hourglass-outline"} size={20} color={data.kept ? colors.brandPrimary : colors.warning} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.blockTitle}>
+                      {data.file_deleted ? "Recording removed" : data.kept ? "Kept — recording saved" : "Keep recording"}
+                    </Text>
+                    <Muted style={{ fontSize: 12 }}>
+                      {data.file_deleted
+                        ? "The audio was auto-deleted after 30 days. Summary and tasks are kept."
+                        : data.kept
+                          ? "The original recording is retained indefinitely."
+                          : `Recording auto-deletes on ${fmtDate(data.expires_at)}. Turn on to keep it.`}
+                    </Muted>
+                  </View>
+                  {!data.file_deleted ? (
+                    <Switch
+                      testID="meeting-keep-toggle"
+                      value={!!data.kept}
+                      onValueChange={(v) => keep.mutate(v)}
+                      trackColor={{ true: colors.brandPrimary, false: colors.surfaceTertiary }}
+                      thumbColor={colors.surfaceSecondary}
+                    />
+                  ) : null}
+                </View>
+              </Card>
+            ) : null}
+
+            <RevisionHistory coll="meetings" itemId={String(id)} />
           </>
         )}
       </ScrollView>
@@ -161,6 +287,8 @@ export default function MeetingDetail() {
 
 const useStyles = makeStyles((colors) => ({
   root: { flex: 1, backgroundColor: colors.surface },
+  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceTertiary },
+  keepRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   blockTitle: { color: colors.onSurface, fontFamily: fonts.semibold, fontSize: 15 },
   speaker: { fontFamily: fonts.semibold, fontSize: 13 },
   speakerDot: { width: 8, height: 8, borderRadius: 4 },

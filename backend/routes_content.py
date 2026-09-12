@@ -5,9 +5,19 @@ from db import events, notes, projects, reminders, tasks
 from gemini_service import AICallError, AIConfigError, project_summary
 from models import Event, Note, Project, Reminder, Task, User, now_utc
 from review_engine import parse_dt
+from revisions import list_revisions, record_revision
 from security import current_user
 
 router = APIRouter(tags=["content"])
+
+_COLL = {"tasks": tasks, "events": events, "reminders": reminders, "notes": notes, "projects": projects}
+
+
+@router.get("/revisions/{coll}/{item_id}")
+async def get_revisions(coll: str, item_id: str, user: User = Depends(current_user)):
+    if coll not in _COLL and coll != "meetings":
+        raise HTTPException(404, "Unknown type")
+    return await list_revisions(coll, item_id, user.id)
 
 
 def _clean(doc: dict) -> dict:
@@ -136,7 +146,8 @@ async def create_task(body: dict, user: User = Depends(current_user)):
 
 @router.patch("/tasks/{item_id}")
 async def update_task(item_id: str, body: dict, user: User = Depends(current_user)):
-    await _get_or_404(tasks, user, item_id)
+    prev = await _get_or_404(tasks, user, item_id)
+    await record_revision("tasks", item_id, user.id, prev)
     updates: dict = {}
     for k in ("title", "description", "project_id", "priority", "status", "recurrence",
               "people", "checklist", "depends_on", "attachments"):
@@ -187,7 +198,8 @@ async def create_event(body: dict, user: User = Depends(current_user)):
 
 @router.patch("/events/{item_id}")
 async def update_event(item_id: str, body: dict, user: User = Depends(current_user)):
-    await _get_or_404(events, user, item_id)
+    prev = await _get_or_404(events, user, item_id)
+    await record_revision("events", item_id, user.id, prev)
     updates: dict = {}
     for k in ("title", "description", "project_id", "location", "participants", "recurrence"):
         if k in body:
@@ -227,7 +239,8 @@ async def create_reminder(body: dict, user: User = Depends(current_user)):
 
 @router.patch("/reminders/{item_id}")
 async def update_reminder(item_id: str, body: dict, user: User = Depends(current_user)):
-    await _get_or_404(reminders, user, item_id)
+    prev = await _get_or_404(reminders, user, item_id)
+    await record_revision("reminders", item_id, user.id, prev)
     updates: dict = {}
     for k in ("title", "project_id", "kind", "condition", "recurrence", "done"):
         if k in body:
@@ -267,7 +280,8 @@ async def create_note(body: dict, user: User = Depends(current_user)):
 
 @router.patch("/notes/{item_id}")
 async def update_note(item_id: str, body: dict, user: User = Depends(current_user)):
-    await _get_or_404(notes, user, item_id)
+    prev = await _get_or_404(notes, user, item_id)
+    await record_revision("notes", item_id, user.id, prev)
     updates = {k: v for k, v in body.items() if k in {"title", "body", "project_id", "ai_summary"}}
     updates["updated_at"] = now_utc()
     await notes.update_one({"_id": item_id}, {"$set": updates})

@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { api } from "@/src/api";
-import { fmtDateTime } from "@/src/format";
+import { fmtDate, fmtDateTime } from "@/src/format";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { Badge, Card, EmptyState, Muted } from "@/src/ui/kit";
 import { Icon } from "@/src/ui/icon";
@@ -34,6 +34,13 @@ export default function Documents() {
                 <View style={{ flex: 1 }}>
                   <Text style={s.title} numberOfLines={1}>{d.title}</Text>
                   <Muted style={{ fontSize: 12 }}>{fmtDateTime(d.created_at)}</Muted>
+                  {d.file_deleted ? (
+                    <Muted style={{ fontSize: 11, color: colors.muted }}>Original removed after 30 days</Muted>
+                  ) : d.expires_at && !d.kept ? (
+                    <Muted style={{ fontSize: 11, color: colors.warning }}>Expires {fmtDate(d.expires_at)}</Muted>
+                  ) : d.kept ? (
+                    <Muted style={{ fontSize: 11, color: colors.brandPrimary }}>Kept</Muted>
+                  ) : null}
                 </View>
                 <Badge label={String(d.doc_type).replace(/_/g, " ")} tone="brand" />
               </View>

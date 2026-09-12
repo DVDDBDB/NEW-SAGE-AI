@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Linking, Pressable, ScrollView, Share, Text, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, ApiError } from "@/src/api";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
-import { Button, Card, EmptyState, Input, Muted } from "@/src/ui/kit";
+import { Button, Card, Chip, EmptyState, Input, Muted } from "@/src/ui/kit";
 import { Icon } from "@/src/ui/icon";
 import { ScreenHeader } from "@/src/ui/screen";
 import { useToast } from "@/src/ui/toast";
@@ -19,14 +19,27 @@ export default function Friends() {
   const router = useRouter();
   const toast = useToast();
   const qc = useQueryClient();
+  const [mode, setMode] = useState<"phone" | "email">("phone");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
 
   const { data } = useQuery<any>({ queryKey: ["friends"], queryFn: () => api.get("/friends") });
   const invalidate = () => qc.invalidateQueries({ queryKey: ["friends"] });
 
   const add = useMutation({
-    mutationFn: () => api.post("/friends/request", { email: email.trim() }),
-    onSuccess: () => { setEmail(""); invalidate(); toast.show("Request sent", "success"); },
+    mutationFn: () => api.post<any>("/friends/request", mode === "phone" ? { phone: phone.trim() } : { email: email.trim() }),
+    onSuccess: (res: any) => {
+      if (res?.invite) {
+        const num = String(res.phone || phone).replace(/[^\d]/g, "");
+        const text = res.text || "Join me on Sage!";
+        if (num) Linking.openURL(`https://wa.me/${num}?text=${encodeURIComponent(text)}`).catch(() => Share.share({ message: text }));
+        else Share.share({ message: text });
+        toast.show("Not on Sage yet — sent an invite", "info");
+      } else {
+        toast.show("Request sent", "success");
+      }
+      setEmail(""); setPhone(""); invalidate();
+    },
     onError: (e: any) => toast.show(e instanceof ApiError ? e.message : "Failed", "error"),
   });
   const respond = useMutation({
@@ -56,12 +69,25 @@ export default function Friends() {
       <KeyboardAwareScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: insets.bottom + spacing.xxl, gap: spacing.lg }} bottomOffset={20} keyboardShouldPersistTaps="handled">
         <Card>
           <Text style={s.section}>Add a friend</Text>
+          <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm }}>
+            <Chip label="By phone" active={mode === "phone"} onPress={() => setMode("phone")} testID="friend-mode-phone" />
+            <Chip label="By email" active={mode === "email"} onPress={() => setMode("email")} testID="friend-mode-email" />
+          </View>
           <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm, alignItems: "flex-end" }}>
             <View style={{ flex: 1 }}>
-              <Input testID="friend-email" value={email} onChangeText={setEmail} placeholder="Their Sage email" keyboardType="email-address" autoCapitalize="none" />
+              {mode === "phone" ? (
+                <Input testID="friend-phone" value={phone} onChangeText={setPhone} placeholder="+91 98765 43210" keyboardType="phone-pad" />
+              ) : (
+                <Input testID="friend-email" value={email} onChangeText={setEmail} placeholder="Their Sage email" keyboardType="email-address" autoCapitalize="none" />
+              )}
             </View>
             <Button testID="friend-add" title="Add" onPress={() => add.mutate()} loading={add.isPending} />
           </View>
+          <Muted style={{ fontSize: 12, marginTop: spacing.sm }}>
+            {mode === "phone"
+              ? "We'll connect you if they're on Sage, or send a WhatsApp invite if not."
+              : "Send a request to a friend already on Sage."}
+          </Muted>
         </Card>
 
         {data?.incoming?.length ? (

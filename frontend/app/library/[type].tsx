@@ -38,7 +38,7 @@ export default function Library() {
           <EmptyState icon={`${meta.icon}-outline` as IoniconName} title={`No ${meta.title.toLowerCase()}`} subtitle={`Add a ${meta.singular} or ask Sage to create one.`} />
         ) : (
           (data ?? []).map((x) => (
-            <Card key={x.id} testID={`lib-${type}-${x.id}`}>
+            <Card key={x.id} testID={`lib-${type}-${x.id}`} onPress={() => router.push(`/edit-item?type=${meta.singular}&id=${x.id}`)}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
                 <View style={[s.icon, { backgroundColor: colors.brandTertiary }]}>
                   <Icon name={meta.icon} size={18} color={colors.onBrandTertiary} />

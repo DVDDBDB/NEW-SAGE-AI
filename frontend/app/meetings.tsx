@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { api } from "@/src/api";
-import { fmtDateTime } from "@/src/format";
+import { fmtDate, fmtDateTime } from "@/src/format";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { Badge, Card, EmptyState, Muted } from "@/src/ui/kit";
 import { Icon } from "@/src/ui/icon";
@@ -36,6 +36,13 @@ export default function Meetings() {
                 <View style={{ flex: 1 }}>
                   <Text style={s.title} numberOfLines={1}>{m.title}</Text>
                   <Muted style={{ fontSize: 12 }}>{fmtDateTime(m.created_at)}</Muted>
+                  {m.file_deleted ? (
+                    <Muted style={{ fontSize: 11, color: colors.muted }}>Recording removed after 30 days</Muted>
+                  ) : m.expires_at && m.audio_path && !m.kept ? (
+                    <Muted style={{ fontSize: 11, color: colors.warning }}>Recording expires {fmtDate(m.expires_at)}</Muted>
+                  ) : m.kept ? (
+                    <Muted style={{ fontSize: 11, color: colors.brandPrimary }}>Kept</Muted>
+                  ) : null}
                 </View>
                 <Badge label={m.status} tone={statusTone(m.status) as any} />
               </View>

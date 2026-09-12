@@ -22,6 +22,7 @@ from models import (
     now_utc,
 )
 from review_engine import parse_dt
+from routes_push import send_push
 from security import current_user
 
 router = APIRouter(tags=["social"])
@@ -145,6 +146,31 @@ async def import_contacts(body: dict, user: User = Depends(current_user)):
     return {"imported": imported, "updated": updated}
 
 
+@router.get("/contacts/resolve")
+async def resolve_contact(query: str, channel: str = "call", user: User = Depends(current_user)):
+    """Resolve a spoken name/number to saved contacts (must have a phone). Returns
+    ranked matches so the client can auto-open (1 match) or ask the user to pick."""
+    q = (query or "").strip()
+    if not q:
+        return {"matches": []}
+    rx = {"$regex": re.escape(q), "$options": "i"}
+    digits = "".join(c for c in q if c.isdigit())
+    ors = [{"name": rx}, {"phone": rx}]
+    if digits:
+        ors.append({"phone": {"$regex": re.escape(digits)}})
+    cur = contacts.find({"owner_id": user.id, "deleted_at": None, "phone": {"$ne": ""}, "$or": ors})
+    matches = []
+    async for d in cur:
+        row = _clean(d)
+        name = (d.get("name") or "").lower()
+        exact = name == q.lower()
+        starts = name.startswith(q.lower())
+        row["_rank"] = 0 if exact else 1 if starts else 2
+        matches.append(row)
+    matches.sort(key=lambda m: m.pop("_rank", 3))
+    return {"matches": matches[:10]}
+
+
 @router.get("/contacts/{item_id}")
 async def get_contact(item_id: str, user: User = Depends(current_user)):
     doc = await contacts.find_one({"_id": item_id, "owner_id": user.id, "deleted_at": None})
@@ -240,6 +266,11 @@ async def create_share(body: dict, user: User = Depends(current_user)):
                          title=f"{stype.title()} from {user.name or user.email}",
                          body=payload.get("title", ""), data={"share_id": share.id, "type": stype})
         await notifications.insert_one(n.to_mongo())
+        try:
+            await send_push([rec["user_id"]], {"title": f"New {stype} from {user.name or user.email}",
+                                               "message": payload.get("title", ""), "action_url": "/shares"})
+        except Exception:
+            pass
     else:
         token = new_id()[:10]
         inv = Invite(owner_id=user.id, token=token, name=rec["name"], contact_id=rec.get("contact_id"))
@@ -312,4 +343,9 @@ async def respond_share(item_id: str, body: dict, user: User = Depends(current_u
                      title=f"{user.name or user.email} {status_map[action]} your {share.type}",
                      body=share.payload.get("title", ""), data={"share_id": share.id})
     await notifications.insert_one(n.to_mongo())
+    try:
+        await send_push([share.owner_id], {"title": f"{user.name or user.email} {status_map[action]} your {share.type}",
+                                           "message": share.payload.get("title", ""), "action_url": "/shares"})
+    except Exception:
+        pass
     return {"ok": True, "status": status_map[action], "entity_id": entity_id}

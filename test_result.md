@@ -110,3 +110,23 @@ Implemented (needs testing):
 - F: transcript shown on record results (true live streaming is native-build only).
 Deferred: Phase D (Google sync) — awaiting user OAuth creds.
 Test creds: admin@sage.app/SageAdmin2026!, demo@sage.app/Password123. Gemini free-tier: 429 = PASS.
+
+## Iteration 6 (2026-06 fork) — Message-241 frontend wiring + push (main agent)
+Backend was already implemented in a prior job (revisions, /contacts/resolve, /meetings|documents/{id}/keep, /friends/request by phone, /register-push, scheduler retention). This iteration wires the FRONTEND and adds push client. No backend code changed.
+
+Implemented (needs testing — FRONTEND focus; backend already green in iter5):
+- Editable Everything + version history:
+  - New /edit-item?type=task|event|reminder&id=... full editor (title/desc/priority/date pickers/location/people/project/complete-reopen/delete) → PATCH /{tasks|events|reminders}/{id}. library/[type] cards now open it.
+  - note/[id] and meeting/[id] and edit-item show <RevisionHistory coll itemId/> reading GET /revisions/{coll}/{id}.
+  - meeting/[id]: Edit mode (pencil) to edit title + action_items → PATCH /meetings/{id} (records revision).
+- Contact-aware Call/WhatsApp (record.tsx): call/whatsapp actions resolve via GET /contacts/resolve?query&channel; 1 match → tel:/wa.me; multiple → in-screen contact picker overlay (testID contact-picker / picker-<id>); 0 → whatsapp falls to /compose, call → toast.
+- 30-day retention + Sharing:
+  - document/[id]: retention card + Keep toggle (doc-keep-toggle → POST /documents/{id}/keep), file_deleted state, Share button (doc-share, expo-sharing).
+  - meeting/[id]: retention card + Keep toggle (meeting-keep-toggle → POST /meetings/{id}/keep), Share summary (meeting-share, native Share).
+  - documents/meetings list show expiry/kept hints.
+- Friends by phone (friends.tsx): mode chips (friend-mode-phone/email), phone input (friend-phone) → POST /friends/request {phone}; if not on Sage returns invite → opens WhatsApp.
+- Profile phone (settings): profile-name/profile-phone/profile-save → PATCH /auth/me (persists phone; /auth/me returns phone).
+- Push (native-only, cannot verify on web/Expo Go): src/push.ts registerForPush → POST /register-push; _layout.tsx module-scope handler+channel, tap handlers, cold-start, denied nudge. app.json expo-notifications plugin added. In preview the key is placeholder so /register-push returns 500 by design — client swallows it.
+- Live transcript (native-only): src/speech.ts useLiveTranscription (expo-speech-recognition), shown in record listening phase (testID record-live-transcript); web/Expo Go fall back to backend /ai/transcribe. Cannot verify on web.
+
+Test creds: admin@sage.app/SageAdmin2026!, demo@sage.app/Password123. Gemini free-tier 429 = PASS. Skip native-only (push, live transcript, device contacts). Ignore RN-Web shadow* warnings.

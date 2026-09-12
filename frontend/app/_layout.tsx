@@ -1,10 +1,13 @@
 import "react-native-gesture-handler";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFonts } from "expo-font";
+import * as Linking from "expo-linking";
+import * as Notifications from "expo-notifications";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { LogBox } from "react-native";
+import { Alert, LogBox, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -12,11 +15,33 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { queryClient } from "@/src/query-client";
 import { AuthProvider, useAuth } from "@/src/auth";
+import { registerForPush } from "@/src/push";
 import { loadThemeMode, useTheme } from "@/src/theme";
 import { ToastProvider } from "@/src/ui/toast";
 
 LogBox.ignoreAllLogs(true);
 SplashScreen.preventAutoHideAsync().catch(() => {});
+
+// Foreground display behaviour — module scope, before any component.
+if (Platform.OS !== "web") {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowAlert: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+}
+// Android notification channel — module scope, before any push can arrive.
+if (Platform.OS === "android") {
+  Notifications.setNotificationChannelAsync("default", {
+    name: "Default",
+    importance: Notifications.AndroidImportance.MAX,
+    sound: "default",
+  }).catch(() => {});
+}
 
 function useProtectedRoute() {
   const { user, ready } = useAuth();
@@ -29,9 +54,59 @@ function useProtectedRoute() {
   }, [user, ready, segments, router]);
 }
 
+function usePushNotifications() {
+  const { user } = useAuth();
+  const router = useRouter();
+
+  // Register this device whenever we have a logged-in user.
+  useEffect(() => {
+    if (user?.id) registerForPush(user.id);
+  }, [user?.id]);
+
+  // Tap handling (warm + cold start) and denied-permission weekly nudge.
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const routeFrom = (data: any) => {
+      const url = data?.deeplink || data?.action_url;
+      if (!url) return;
+      if (String(url).startsWith("http")) Linking.openURL(url).catch(() => {});
+      else router.push(url);
+    };
+    const tapSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      routeFrom(response.notification.request.content.data || {});
+    });
+    Notifications.getLastNotificationResponseAsync().then((response) => {
+      if (response) routeFrom(response.notification.request.content.data || {});
+    });
+    (async () => {
+      try {
+        const { status, canAskAgain } = await Notifications.getPermissionsAsync();
+        if (status !== "denied" || canAskAgain) return;
+        const lastNudge = await AsyncStorage.getItem("pushNudgeAt");
+        const oneWeek = 7 * 24 * 60 * 60 * 1000;
+        if (lastNudge && Date.now() - Number(lastNudge) <= oneWeek) return;
+        Alert.alert(
+          "Turn on notifications",
+          "Enable notifications to get reminders, friend requests and updates from Sage.",
+          [
+            { text: "Later", style: "cancel", onPress: () => AsyncStorage.setItem("pushNudgeAt", String(Date.now())) },
+            { text: "Open Settings", onPress: () => { AsyncStorage.setItem("pushNudgeAt", String(Date.now())); Linking.openSettings(); } },
+          ],
+        );
+      } catch {
+        /* noop */
+      }
+    })();
+    return () => {
+      tapSub.remove();
+    };
+  }, [router]);
+}
+
 function RootNavigator() {
   const { colors } = useTheme();
   useProtectedRoute();
+  usePushNotifications();
   return (
     <Stack
       screenOptions={{

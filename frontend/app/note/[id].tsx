@@ -6,6 +6,7 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, ApiError } from "@/src/api";
+import { RevisionHistory } from "@/src/components/revision-history";
 import { fonts, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { Body, Card, Input, Muted } from "@/src/ui/kit";
 import { Icon, type IoniconName } from "@/src/ui/icon";
@@ -46,6 +47,7 @@ export default function NoteEditor() {
       await api.patch(`/notes/${id}`, { title, body });
       qc.invalidateQueries({ queryKey: ["notes"] });
       qc.invalidateQueries({ queryKey: ["note", id] });
+      qc.invalidateQueries({ queryKey: ["revisions", "notes", id] });
       toast.show("Saved", "success");
     } catch {
       toast.show("Save failed", "error");
@@ -101,6 +103,8 @@ export default function NoteEditor() {
             </Pressable>
           ))}
         </View>
+
+        <RevisionHistory coll="notes" itemId={String(id)} />
       </KeyboardAwareScrollView>
     </View>
   );

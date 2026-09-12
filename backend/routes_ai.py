@@ -381,10 +381,44 @@ async def update_meeting(item_id: str, body: dict, user: User = Depends(current_
     doc = await meetings.find_one({"_id": item_id, "owner_id": user.id, "deleted_at": None})
     if not doc:
         raise HTTPException(404, "Not found")
-    updates = {k: v for k, v in body.items() if k in {"title", "project_id", "segments", "bookmarks", "duration_seconds"}}
+    from revisions import record_revision
+    await record_revision("meetings", item_id, user.id, doc)
+    allowed = {"title", "project_id", "segments", "bookmarks", "duration_seconds",
+               "summary_short", "summary_detailed", "decisions", "key_points",
+               "questions", "risks", "action_items", "retain_transcript"}
+    updates = {k: v for k, v in body.items() if k in allowed}
     updates["updated_at"] = now_utc()
     await meetings.update_one({"_id": item_id}, {"$set": updates})
     return _clean(await meetings.find_one({"_id": item_id}))
+
+
+@router.post("/meetings/{item_id}/keep")
+async def keep_meeting(item_id: str, body: dict, user: User = Depends(current_user)):
+    doc = await meetings.find_one({"_id": item_id, "owner_id": user.id, "deleted_at": None})
+    if not doc:
+        raise HTTPException(404, "Not found")
+    kept = bool(body.get("kept", True))
+    await meetings.update_one({"_id": item_id}, {"$set": {"kept": kept, "updated_at": now_utc()}})
+    return {"ok": True, "kept": kept}
+
+
+@router.get("/meetings/{item_id}/audio")
+async def meeting_audio(item_id: str, token: str | None = Query(None),
+                        credentials: Annotated[Optional[HTTPAuthorizationCredentials], Depends(bearer)] = None):
+    jwt_token = token or (credentials.credentials if credentials else None)
+    if not jwt_token:
+        raise HTTPException(401, "Not authenticated")
+    user = await _load_user(jwt_token)
+    doc = await meetings.find_one({"_id": item_id, "owner_id": user.id, "deleted_at": None})
+    if not doc or not doc.get("audio_path"):
+        raise HTTPException(404, "Recording not found")
+    if doc.get("file_deleted"):
+        raise HTTPException(410, "The recording was deleted after its 30-day retention period.")
+    try:
+        content, ctype = await run_in_threadpool(objstore.get_object, doc["audio_path"])
+    except objstore.StorageError as e:
+        raise HTTPException(e.code, str(e))
+    return Response(content=content, media_type=ctype or doc.get("audio_mime", "audio/m4a"))
 
 
 @router.delete("/meetings/{item_id}")
@@ -454,6 +488,17 @@ async def transcribe_meeting(item_id: str, body: dict, user: User = Depends(curr
         "questions": summary.get("questions", []), "risks": summary.get("risks", []),
         "action_items": summary.get("action_items", []), "updated_at": now_utc(),
     }
+    # Persist the original recording (Object Storage) with a 30-day retention window.
+    if audio_b64 and objstore.is_configured():
+        try:
+            raw = base64.b64decode(audio_b64)
+            mime = body.get("mime_type", "audio/m4a")
+            ext = "m4a" if "m4a" in mime or "mp4" in mime else (mime.split("/")[-1] or "m4a")
+            apath = f"{objstore.APP_NAME}/meetings/{user.id}/{new_id()}.{ext}"
+            await run_in_threadpool(objstore.put_object, apath, raw, mime)
+            updates.update({"audio_path": apath, "audio_mime": mime, "expires_at": now_utc() + timedelta(days=30)})
+        except Exception:
+            pass
     await meetings.update_one({"_id": item_id}, {"$set": updates})
     actions = []
     for t in summary.get("suggested_tasks", []):
@@ -487,6 +532,16 @@ async def get_document(item_id: str, user: User = Depends(current_user)):
 async def delete_document(item_id: str, user: User = Depends(current_user)):
     await documents.update_one({"_id": item_id, "owner_id": user.id}, {"$set": {"deleted_at": now_utc()}})
     return {"ok": True}
+
+
+@router.post("/documents/{item_id}/keep")
+async def keep_document(item_id: str, body: dict, user: User = Depends(current_user)):
+    doc = await documents.find_one({"_id": item_id, "owner_id": user.id, "deleted_at": None})
+    if not doc:
+        raise HTTPException(404, "Not found")
+    kept = bool(body.get("kept", True))
+    await documents.update_one({"_id": item_id}, {"$set": {"kept": kept, "updated_at": now_utc()}})
+    return {"ok": True, "kept": kept}
 
 
 @router.post("/documents/extract")
@@ -550,6 +605,7 @@ async def upload_document(
         doc_type=extracted.get("doc_type", "general"), extracted=extracted.get("fields", {}),
         text=extracted.get("full_text", ""), storage_path=path, mime_type=mime,
         file_name=file.filename or "", size=len(data), project_id=project_id,
+        expires_at=now_utc() + timedelta(days=30),
     )
     await documents.insert_one(document.to_mongo())
     actions = [{**s, "confidence": 0.85} for s in extracted.get("suggestions", []) or []]
@@ -573,6 +629,8 @@ async def download_file(
     doc = await documents.find_one({"owner_id": user.id, "storage_path": path, "deleted_at": None})
     if not doc:
         raise HTTPException(404, "File not found")
+    if doc.get("file_deleted"):
+        raise HTTPException(410, "The original file was deleted after its 30-day retention period.")
     try:
         content, ctype = await run_in_threadpool(objstore.get_object, path)
     except objstore.StorageError as e:

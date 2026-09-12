@@ -1,10 +1,15 @@
-"""Background scheduler: auto-approves PENDING_REVIEW items once their
-auto_approve_at passes. Uses backend scheduling (not a frontend timer)."""
+"""Background scheduler:
+- auto-approves PENDING_REVIEW items once auto_approve_at passes
+- expires original files (documents + meeting recordings) 30 days after creation
+  unless the user chose Keep saved; warns 3 days before
+- sends reminder pushes when a reminder's time passes
+Backend-driven (not a frontend timer)."""
 import asyncio
 import logging
+from datetime import timedelta
 
-from db import reviews, users
-from models import Review, User, now_utc, RV_PENDING
+from db import documents, meetings, notifications, reminders, reviews, users
+from models import Notification, Review, User, new_id, now_utc, RV_PENDING
 from review_engine import approve_review
 
 logger = logging.getLogger("sage.scheduler")
@@ -12,12 +17,19 @@ logger = logging.getLogger("sage.scheduler")
 _task: asyncio.Task | None = None
 
 
-async def _tick() -> None:
-    cursor = reviews.find({
-        "status": RV_PENDING,
-        "auto_approve_at": {"$ne": None, "$lte": now_utc()},
-    })
-    async for doc in cursor:
+async def _notify(owner_id: str, ntype: str, title: str, body: str, action_url: str = ""):
+    n = Notification(owner_id=owner_id, type=ntype, title=title, body=body,
+                     data={"action_url": action_url} if action_url else {})
+    await notifications.insert_one(n.to_mongo())
+    try:
+        from routes_push import send_push
+        await send_push([owner_id], {"title": title, "message": body, "action_url": action_url or "/(tabs)/inbox"})
+    except Exception:
+        pass
+
+
+async def _auto_approve() -> None:
+    async for doc in reviews.find({"status": RV_PENDING, "auto_approve_at": {"$ne": None, "$lte": now_utc()}}):
         review = Review.from_mongo(doc)
         if not review:
             continue
@@ -29,6 +41,47 @@ async def _tick() -> None:
             await approve_review(user, review, auto=True)
         except Exception:
             logger.exception("Auto-approve failed for review %s", review.id)
+
+
+async def _expire_files() -> None:
+    now = now_utc()
+    soon = now + timedelta(days=3)
+    # Warn 3 days before deletion (once)
+    for coll, kind in ((documents, "document"), (meetings, "recording")):
+        async for d in coll.find({"expires_at": {"$ne": None, "$lte": soon, "$gt": now},
+                                  "kept": {"$ne": True}, "file_deleted": {"$ne": True},
+                                  "expiry_warned": {"$ne": True}, "deleted_at": None}):
+            await coll.update_one({"_id": d["_id"]}, {"$set": {"expiry_warned": True}})
+            await _notify(d["owner_id"], "expiry_warning",
+                          f"{kind.title()} expiring soon",
+                          f"\"{d.get('title', kind)}\" will be auto-deleted in 3 days. Tap Keep saved to retain it.")
+    # Delete expired originals (mark file_deleted; keep notes/summaries/transcript)
+    for coll, kind in ((documents, "document"), (meetings, "recording")):
+        async for d in coll.find({"expires_at": {"$ne": None, "$lte": now},
+                                  "kept": {"$ne": True}, "file_deleted": {"$ne": True},
+                                  "deleted_at": None}):
+            updates = {"file_deleted": True, "updated_at": now}
+            if coll is meetings and d.get("retain_transcript") is False:
+                updates["transcript"] = ""
+                updates["segments"] = []
+            await coll.update_one({"_id": d["_id"]}, {"$set": updates})
+            await _notify(d["owner_id"], "expiry_deleted",
+                          f"{kind.title()} original deleted",
+                          f"The original \"{d.get('title', kind)}\" was removed after 30 days. Summaries and tasks are kept.")
+
+
+async def _remind() -> None:
+    now = now_utc()
+    async for d in reminders.find({"remind_at": {"$ne": None, "$lte": now}, "done": {"$ne": True},
+                                   "reminder_notified": {"$ne": True}, "deleted_at": None}):
+        await reminders.update_one({"_id": d["_id"]}, {"$set": {"reminder_notified": True}})
+        await _notify(d["owner_id"], "reminder", "Reminder", d.get("title", "You have a reminder"), "/(tabs)/calendar")
+
+
+async def _tick() -> None:
+    await _auto_approve()
+    await _expire_files()
+    await _remind()
 
 
 async def _loop() -> None:

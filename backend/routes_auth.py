@@ -72,6 +72,8 @@ async def update_me(body: dict, user: User = Depends(current_user)):
     updates = {}
     if "name" in body and isinstance(body["name"], str):
         updates["name"] = body["name"].strip()
+    if "phone" in body and isinstance(body["phone"], str):
+        updates["phone"] = body["phone"].strip()
     if updates:
         updates["updated_at"] = now_utc()
         await users.update_one({"_id": user.id}, {"$set": updates})

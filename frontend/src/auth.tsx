@@ -16,6 +16,7 @@ export type SageUser = {
   id: string;
   email: string;
   name: string;
+  phone: string;
   role: "USER" | "ADMIN" | "SUPER_ADMIN";
   plan_key: string;
   is_active: boolean;

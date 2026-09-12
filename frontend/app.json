@@ -13,7 +13,8 @@
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Record voice commands and meetings for Sage",
         "NSCameraUsageDescription": "Scan documents and receipts into Sage",
-        "NSPhotoLibraryUsageDescription": "Attach photos and documents to Sage"
+        "NSPhotoLibraryUsageDescription": "Attach photos and documents to Sage",
+        "NSSpeechRecognitionUsageDescription": "Transcribe your voice into tasks and notes"
       }
     },
     "android": {
@@ -63,7 +64,16 @@
         }
       ],
       "@react-native-vector-icons/ionicons",
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      "expo-sharing",
+      "expo-notifications",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Let Sage hear your voice commands",
+          "speechRecognitionPermission": "Transcribe your voice into tasks and notes"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
