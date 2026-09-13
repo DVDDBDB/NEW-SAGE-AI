@@ -32,12 +32,13 @@ async def health():
 from routes_admin import router as admin_router  # noqa: E402
 from routes_ai import router as ai_router  # noqa: E402
 from routes_auth import router as auth_router  # noqa: E402
+from routes_briefing import router as briefing_router  # noqa: E402
 from routes_content import router as content_router  # noqa: E402
 from routes_misc import router as misc_router  # noqa: E402
 from routes_push import router as push_router  # noqa: E402
 from routes_social import router as social_router  # noqa: E402
 
-for r in (auth_router, content_router, ai_router, misc_router, social_router, push_router, admin_router):
+for r in (auth_router, content_router, ai_router, misc_router, social_router, push_router, briefing_router, admin_router):
     api_router.include_router(r)
 
 app.include_router(api_router)

@@ -129,16 +129,39 @@ async def friend_request(body: dict, user: User = Depends(current_user)):
     doc = {"_id": new_id(), "requester_id": user.id, "recipient_id": target["_id"],
            "status": "pending", "created_at": now_utc()}
     await friends.insert_one(doc)
+    action_url = f"/friend-request/{doc['_id']}"
     n = Notification(owner_id=target["_id"], type="friend_request",
-                     title="New friend request", body=f"{user.name or user.email} wants to connect")
+                     title="New friend request", body=f"{user.name or user.email} wants to connect",
+                     data={"action_url": action_url, "request_id": doc["_id"]})
     await notifications.insert_one(n.to_mongo())
     try:
         await send_push([target["_id"]], {"title": "New friend request",
                                           "message": f"{user.name or user.email} wants to connect on Sage",
-                                          "action_url": "/friends"})
+                                          "action_url": action_url})
     except Exception:
         pass
-    return {"ok": True, "invite": False}
+    from config import settings as _s
+    base = (_s.web_app_url or "").rstrip("/")
+    link = f"{base}/friend-request/{doc['_id']}" if base else f"sage://friend-request/{doc['_id']}"
+    return {"ok": True, "invite": False, "request_id": doc["_id"], "link": link}
+
+
+@router.get("/friends/{item_id}")
+async def get_friend(item_id: str, user: User = Depends(current_user)):
+    doc = await friends.find_one({"_id": item_id})
+    if not doc:
+        raise HTTPException(404, "This friend request link is invalid or was removed.")
+    is_recipient = doc["recipient_id"] == user.id
+    is_requester = doc["requester_id"] == user.id
+    if not (is_recipient or is_requester):
+        raise HTTPException(403, "This friend request isn't addressed to you.")
+    other_id = doc["requester_id"] if is_recipient else doc["recipient_id"]
+    odoc = await users.find_one({"_id": other_id})
+    return {
+        "id": doc["_id"], "status": doc["status"],
+        "is_recipient": is_recipient, "is_requester": is_requester,
+        "user": {"id": other_id, "name": (odoc or {}).get("name", ""), "email": (odoc or {}).get("email", "")},
+    }
 
 
 @router.post("/friends/{item_id}/respond")
@@ -160,10 +183,19 @@ async def friend_respond(item_id: str, body: dict, user: User = Depends(current_
                          title="Friend request accepted",
                          body=f"{user.name or user.email} accepted your request")
         await notifications.insert_one(n.to_mongo())
+        requester = await users.find_one({"_id": doc["requester_id"]})
+        rname = (requester or {}).get("name") or (requester or {}).get("email") or "your new friend"
+        n2 = Notification(owner_id=user.id, type="friend_accepted",
+                          title="You're now connected",
+                          body=f"You and {rname} are now Sage friends")
+        await notifications.insert_one(n2.to_mongo())
         try:
             await send_push([doc["requester_id"]], {"title": "Friend request accepted",
                                                     "message": f"{user.name or user.email} is now your Sage friend",
                                                     "action_url": "/friends"})
+            await send_push([user.id], {"title": "You're now connected",
+                                        "message": f"You and {rname} are now Sage friends",
+                                        "action_url": "/friends"})
         except Exception:
             pass
     return {"ok": True, "status": status}

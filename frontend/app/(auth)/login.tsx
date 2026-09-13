@@ -1,6 +1,7 @@
 import { Link, useRouter } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -30,7 +31,17 @@ export default function Login() {
     setLoading(true);
     try {
       await login(email.trim(), password);
-      router.replace("/(tabs)/home");
+      let target = "/(tabs)/home";
+      try {
+        const pending = await AsyncStorage.getItem("pendingRoute");
+        if (pending) {
+          await AsyncStorage.removeItem("pendingRoute");
+          target = pending;
+        }
+      } catch {
+        // ignore
+      }
+      router.replace(target as any);
     } catch (e) {
       toast.show(e instanceof ApiError ? e.message : "Login failed", "error");
     } finally {

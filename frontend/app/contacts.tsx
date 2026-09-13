@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Contacts from "expo-contacts";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Linking, Platform, Pressable, RefreshControl, ScrollView, Share, Text, View } from "react-native";
+import { Alert, Linking, Platform, Pressable, RefreshControl, ScrollView, Share, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api } from "@/src/api";
@@ -12,7 +12,7 @@ import { Icon, type IoniconName } from "@/src/ui/icon";
 import { HeaderIconButton, ScreenHeader } from "@/src/ui/screen";
 import { useToast } from "@/src/ui/toast";
 
-type Filter = "all" | "favorite" | "device" | "google" | "sage" | "friend";
+type Filter = "all" | "favorite" | "device" | "google" | "sage" | "friend" | "hidden";
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: "all", label: "All" },
@@ -21,6 +21,7 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: "sage", label: "On Sage" },
   { key: "device", label: "Device" },
   { key: "google", label: "Google" },
+  { key: "hidden", label: "Hidden" },
 ];
 
 const STATUS_LABEL: Record<string, string> = {
@@ -41,12 +42,13 @@ export default function ContactsScreen() {
   const [nn, setNn] = useState(""); const [np, setNp] = useState(""); const [ne, setNe] = useState("");
 
   const source = filter === "device" ? "device" : filter === "google" ? "google" : undefined;
+  const hidden = filter === "hidden";
   const { data, refetch, isRefetching, isLoading } = useQuery<any[]>({
     queryKey: ["contacts", q, filter],
-    queryFn: () => api.get(`/contacts?q=${encodeURIComponent(q)}${source ? `&source=${source}` : ""}${filter === "favorite" ? "&favorite=true" : ""}`),
+    queryFn: () => api.get(`/contacts?q=${encodeURIComponent(q)}${source ? `&source=${source}` : ""}${filter === "favorite" ? "&favorite=true" : ""}${hidden ? "&hidden=true" : ""}`),
   });
 
-  const rows = (data ?? []).filter((c) => (filter === "friend" ? c.sage_status === "friend" : filter === "sage" ? (c.sage_status === "on_sage" || c.sage_status === "friend") : true));
+  const rows = (data ?? []).filter((c) => (hidden ? true : filter === "friend" ? c.sage_status === "friend" : filter === "sage" ? (c.sage_status === "on_sage" || c.sage_status === "friend") : true));
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["contacts"] });
 
@@ -64,6 +66,32 @@ export default function ContactsScreen() {
     onSuccess: () => { invalidate(); qc.invalidateQueries({ queryKey: ["friends"] }); toast.show("Friend request sent", "success"); },
     onError: (e: any) => toast.show(e?.message ?? "Failed", "error"),
   });
+  const removeContact = useMutation({
+    mutationFn: (id: string) => api.del(`/contacts/${id}`),
+    onSuccess: (res: any) => { invalidate(); toast.show(res?.hidden ? "Hidden from Sage" : "Contact removed", "success"); },
+    onError: (e: any) => toast.show(e?.message ?? "Failed", "error"),
+  });
+  const restoreContact = useMutation({
+    mutationFn: (id: string) => api.post(`/contacts/${id}/restore`),
+    onSuccess: () => { invalidate(); toast.show("Contact restored", "success"); },
+    onError: (e: any) => toast.show(e?.message ?? "Failed", "error"),
+  });
+
+  const confirmRemove = (c: any) => {
+    const synced = c.source === "google" || c.source === "device";
+    const title = synced ? "Hide contact?" : "Remove contact?";
+    const message = synced
+      ? `"${c.name || c.phone}" will be hidden from Sage and won't reappear on the next sync. It stays in your ${c.source === "google" ? "Google" : "device"} account. Your meetings, tasks and messages are untouched.`
+      : `"${c.name || c.phone}" will be removed from Sage. Your meetings, tasks and messages are untouched.`;
+    if (Platform.OS === "web") {
+      if ((globalThis as any).confirm?.(`${title}\n\n${message}`)) removeContact.mutate(c.id);
+      return;
+    }
+    Alert.alert(title, message, [
+      { text: "Cancel", style: "cancel" },
+      { text: synced ? "Hide" : "Remove", style: "destructive", onPress: () => removeContact.mutate(c.id) },
+    ]);
+  };
 
   const importDevice = async () => {
     if (Platform.OS === "web") { toast.show("Device contacts import works on the mobile app", "info"); return; }
@@ -171,6 +199,11 @@ export default function ContactsScreen() {
                 ) : c.sage_status === "friend" ? null : (
                   <ActionBtn icon="paper-plane-outline" testID={`contact-invite-${c.id}`} onPress={() => invite(c)} />
                 )}
+                {hidden ? (
+                  <ActionBtn icon="refresh-outline" testID={`contact-restore-${c.id}`} onPress={() => restoreContact.mutate(c.id)} />
+                ) : (
+                  <ActionBtn icon="trash-outline" danger testID={`contact-remove-${c.id}`} onPress={() => confirmRemove(c)} />
+                )}
               </View>
             </Card>
           ))
@@ -180,12 +213,12 @@ export default function ContactsScreen() {
   );
 }
 
-function ActionBtn({ icon, onPress, disabled, testID }: { icon: IoniconName; onPress: () => void; disabled?: boolean; testID?: string }) {
+function ActionBtn({ icon, onPress, disabled, testID, danger }: { icon: IoniconName; onPress: () => void; disabled?: boolean; testID?: string; danger?: boolean }) {
   const s = useStyles();
   const { colors } = useTheme();
   return (
     <Pressable testID={testID} onPress={disabled ? undefined : onPress} style={[s.action, { opacity: disabled ? 0.35 : 1 }]}>
-      <Icon name={icon} size={18} color={colors.brandPrimary} />
+      <Icon name={icon} size={18} color={danger ? colors.error : colors.brandPrimary} />
     </Pressable>
   );
 }

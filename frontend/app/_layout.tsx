@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFonts } from "expo-font";
 import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications";
-import { Stack, useRouter, useSegments } from "expo-router";
+import { Stack, usePathname, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -46,12 +46,19 @@ if (Platform.OS === "android") {
 function useProtectedRoute() {
   const { user, ready } = useAuth();
   const segments = useSegments();
+  const pathname = usePathname();
   const router = useRouter();
   useEffect(() => {
     if (!ready) return;
     const inAuth = segments[0] === "(auth)";
-    if (!user && !inAuth) router.replace("/(auth)/login");
-  }, [user, ready, segments, router]);
+    if (!user && !inAuth) {
+      // Remember a deep-linked destination so we can resume it after login.
+      if (pathname && pathname !== "/" && !pathname.startsWith("/(auth)")) {
+        AsyncStorage.setItem("pendingRoute", pathname).catch(() => {});
+      }
+      router.replace("/(auth)/login");
+    }
+  }, [user, ready, segments, pathname, router]);
 }
 
 function usePushNotifications() {

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import * as ExpoLinking from "expo-linking";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Linking, Pressable, ScrollView, Share, Text, View } from "react-native";
@@ -47,6 +48,15 @@ export default function Friends() {
     onSuccess: () => { invalidate(); },
   });
   const remove = useMutation({ mutationFn: (id: string) => api.del(`/friends/${id}`), onSuccess: invalidate });
+
+  const shareRequest = async (id: string) => {
+    const url = ExpoLinking.createURL(`/friend-request/${id}`);
+    try {
+      await Share.share({ message: `Accept my friend request on Sage: ${url}` });
+    } catch {
+      // cancelled
+    }
+  };
 
   const Person = ({ item, actions }: { item: any; actions?: React.ReactNode }) => (
     <Card>
@@ -133,7 +143,16 @@ export default function Friends() {
           <View>
             <Text style={s.section}>Pending sent</Text>
             <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
-              {data.outgoing.map((f: any) => <Person key={f.id} item={f} actions={<Muted style={{ fontSize: 12 }}>Pending</Muted>} />)}
+              {data.outgoing.map((f: any) => (
+                <Person key={f.id} item={f} actions={
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Muted style={{ fontSize: 12 }}>Pending</Muted>
+                    <Pressable testID={`friend-share-${f.id}`} onPress={() => shareRequest(f.id)} hitSlop={8} style={[s.iconBtn, { backgroundColor: colors.surfaceTertiary }]}>
+                      <Icon name="share-outline" size={16} color={colors.brandPrimary} />
+                    </Pressable>
+                  </View>
+                } />
+              ))}
             </View>
           </View>
         ) : null}

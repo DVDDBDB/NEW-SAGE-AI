@@ -125,6 +125,10 @@ export default function Home() {
             <Text style={[s.briefBtnText, { color: colors.brandPrimary }]}>{briefingLoading ? "Thinking…" : briefing ? "Refresh briefing" : "Generate briefing"}</Text>
             <Icon name="arrow-forward" size={15} color={colors.brandPrimary} />
           </Pressable>
+          <Pressable testID="briefing-view-day" onPress={() => router.push("/briefing")} style={[s.briefBtn, { marginTop: spacing.sm }]}>
+            <Text style={[s.briefBtnText, { color: colors.brandPrimary }]}>View today&apos;s full plan</Text>
+            <Icon name="chevron-forward" size={15} color={colors.brandPrimary} />
+          </Pressable>
         </Card>
 
         {/* Quick actions */}

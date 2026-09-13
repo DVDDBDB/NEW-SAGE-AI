@@ -9,7 +9,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException
 
 from config import settings
-from db import contacts, events, friends, invites, notifications, shares, tasks, users
+from db import contacts, events, friends, ignored_contacts, invites, notifications, shares, tasks, users
 from models import (
     Contact,
     Event,
@@ -33,6 +33,44 @@ def _clean(doc: dict) -> dict:
     doc["id"] = doc.pop("_id", doc.get("id"))
     doc.pop("owner_id", None)
     return doc
+
+
+def _norm_phone(p: str) -> str:
+    return "".join(c for c in (p or "") if c.isdigit())[-10:]
+
+
+async def _is_ignored(uid: str, phone: str, email: str, ext: str) -> bool:
+    ors = []
+    if ext:
+        ors.append({"external_id": ext})
+    np = _norm_phone(phone)
+    if np:
+        ors.append({"phone": np})
+    if email:
+        ors.append({"email": email.lower()})
+    if not ors:
+        return False
+    return bool(await ignored_contacts.find_one({"owner_id": uid, "$or": ors}))
+
+
+async def _ignore_contact(uid: str, doc: dict) -> None:
+    key = {"owner_id": uid, "external_id": doc.get("external_id", ""),
+           "phone": _norm_phone(doc.get("phone", "")), "email": (doc.get("email", "") or "").lower()}
+    await ignored_contacts.update_one(key, {"$set": {**key, "name": doc.get("name", ""),
+                                                     "source": doc.get("source", ""), "created_at": now_utc()}},
+                                      upsert=True)
+
+
+async def _unignore_contact(uid: str, doc: dict) -> None:
+    ors = []
+    if doc.get("external_id"):
+        ors.append({"external_id": doc["external_id"]})
+    if _norm_phone(doc.get("phone", "")):
+        ors.append({"phone": _norm_phone(doc.get("phone", ""))})
+    if doc.get("email"):
+        ors.append({"email": (doc["email"] or "").lower()})
+    if ors:
+        await ignored_contacts.delete_many({"owner_id": uid, "$or": ors})
 
 
 async def _sage_user_for(email: str) -> dict | None:
@@ -71,8 +109,9 @@ async def _sage_status(user: User, contact: dict) -> dict:
 @router.get("/contacts")
 async def list_contacts(user: User = Depends(current_user), q: str | None = None,
                         source: str | None = None, favorite: bool | None = None,
-                        archived: bool = False):
+                        archived: bool = False, hidden: bool = False):
     query: dict = {"owner_id": user.id, "deleted_at": None, "archived": archived}
+    query["hidden"] = True if hidden else {"$ne": True}
     if source and source != "all":
         query["source"] = source
     if favorite:
@@ -105,7 +144,7 @@ async def add_contact(body: dict, user: User = Depends(current_user)):
     if existing:
         await contacts.update_one({"_id": existing["_id"]}, {"$set": {
             "name": name or existing.get("name", ""), "phone": phone or existing.get("phone", ""),
-            "email": email or existing.get("email", ""), "updated_at": now_utc()}})
+            "email": email or existing.get("email", ""), "hidden": False, "updated_at": now_utc()}})
         return _clean(await contacts.find_one({"_id": existing["_id"]}))
     c = Contact(owner_id=user.id, name=name, phone=phone, email=email,
                 source=body.get("source", "manual"), external_id=body.get("external_id", ""))
@@ -117,13 +156,16 @@ async def add_contact(body: dict, user: User = Depends(current_user)):
 async def import_contacts(body: dict, user: User = Depends(current_user)):
     items = body.get("contacts") or []
     source = body.get("source", "device")
-    imported, updated = 0, 0
+    imported, updated, skipped = 0, 0, 0
     for it in items:
         name = (it.get("name") or "").strip()
         phone = (it.get("phone") or "").strip()
         email = (it.get("email") or "").strip().lower()
         ext = (it.get("external_id") or "").strip()
         if not (name or phone or email):
+            continue
+        if await _is_ignored(user.id, phone, email, ext):
+            skipped += 1
             continue
         dedupe = [c for c in [
             {"external_id": ext, "source": source} if ext else None,
@@ -143,7 +185,7 @@ async def import_contacts(body: dict, user: User = Depends(current_user)):
             c = Contact(owner_id=user.id, name=name, phone=phone, email=email, source=source, external_id=ext)
             await contacts.insert_one(c.to_mongo())
             imported += 1
-    return {"imported": imported, "updated": updated}
+    return {"imported": imported, "updated": updated, "skipped": skipped}
 
 
 @router.get("/contacts/resolve")
@@ -194,8 +236,28 @@ async def update_contact(item_id: str, body: dict, user: User = Depends(current_
 
 @router.delete("/contacts/{item_id}")
 async def delete_contact(item_id: str, user: User = Depends(current_user)):
-    await contacts.update_one({"_id": item_id, "owner_id": user.id}, {"$set": {"deleted_at": now_utc()}})
-    return {"ok": True}
+    doc = await contacts.find_one({"_id": item_id, "owner_id": user.id})
+    if not doc:
+        return {"ok": True}
+    src = doc.get("source", "manual")
+    if src in ("google", "device"):
+        # Synced contacts: hide from Sage (don't touch the source account) and
+        # remember so the next sync/import doesn't re-add them.
+        await contacts.update_one({"_id": item_id}, {"$set": {"hidden": True, "updated_at": now_utc()}})
+        await _ignore_contact(user.id, doc)
+        return {"ok": True, "hidden": True}
+    await contacts.update_one({"_id": item_id}, {"$set": {"deleted_at": now_utc()}})
+    return {"ok": True, "hidden": False}
+
+
+@router.post("/contacts/{item_id}/restore")
+async def restore_contact(item_id: str, user: User = Depends(current_user)):
+    doc = await contacts.find_one({"_id": item_id, "owner_id": user.id})
+    if not doc:
+        raise HTTPException(404, "Not found")
+    await contacts.update_one({"_id": item_id}, {"$set": {"hidden": False, "deleted_at": None, "updated_at": now_utc()}})
+    await _unignore_contact(user.id, doc)
+    return _clean(await contacts.find_one({"_id": item_id}))
 
 
 # ----------------------------- Invites -----------------------------

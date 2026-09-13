@@ -23,6 +23,7 @@ usage = db.usage
 notifications = db.notifications
 friends = db.friends
 contacts = db.contacts
+ignored_contacts = db.ignored_contacts
 shares = db.shares
 invites = db.invites
 revisions = db.revisions
