@@ -1,4 +1,5 @@
 import { useRouter } from "expo-router";
+import * as WebBrowser from "expo-web-browser";
 import { useState } from "react";
 import { Pressable, ScrollView, Switch, Text, View } from "react-native";
 
@@ -9,6 +10,9 @@ import { Badge, Button, Input, Muted } from "@/src/ui/kit";
 import { Icon, type IoniconName } from "@/src/ui/icon";
 import { ScreenHeader } from "@/src/ui/screen";
 import { useToast } from "@/src/ui/toast";
+
+const PRIVACY_URL = `${process.env.EXPO_PUBLIC_BACKEND_URL}/api/privacy`;
+
 
 const REVIEW_OPTIONS = [
   { label: "Off", value: 0 },
@@ -214,6 +218,7 @@ export default function Settings() {
         {/* Privacy */}
         <Section title="Privacy & Data">
           <LinkRow icon="download-outline" label="Export my data" onPress={doExport} testID="settings-export" />
+          <LinkRow icon="shield-checkmark-outline" label="Privacy Policy" onPress={() => WebBrowser.openBrowserAsync(PRIVACY_URL)} testID="settings-privacy" />
           <LinkRow icon="trash-outline" label="Delete account" onPress={doDelete} tone="error" testID="settings-delete" />
         </Section>
 

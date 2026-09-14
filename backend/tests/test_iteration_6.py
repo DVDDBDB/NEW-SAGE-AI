@@ -13,7 +13,7 @@ import uuid
 import pytest
 import requests
 
-BASE = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://sage-ai-platform.preview.emergentagent.com").rstrip("/")
+BASE = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://sage-ai-privacy.preview.emergentagent.com").rstrip("/")
 API = f"{BASE}/api"
 
 DEMO_EMAIL = "demo@sage.app"
