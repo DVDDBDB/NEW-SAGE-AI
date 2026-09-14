@@ -8,7 +8,7 @@ import asyncio
 import logging
 from datetime import timedelta
 
-from db import documents, meetings, notifications, reminders, reviews, users
+from db import documents, events, meetings, notifications, reminders, reviews, tasks, users
 from models import Notification, Review, User, new_id, now_utc, RV_PENDING
 from review_engine import approve_review
 
@@ -78,10 +78,37 @@ async def _remind() -> None:
         await _notify(d["owner_id"], "reminder", "Reminder", d.get("title", "You have a reminder"), "/(tabs)/calendar")
 
 
+async def _overdue_tasks() -> None:
+    """Notify once when an incomplete task passes its due time."""
+    now = now_utc()
+    async for d in tasks.find({"due_at": {"$ne": None, "$lte": now},
+                               "status": {"$nin": ["completed", "cancelled"]},
+                               "overdue_notified": {"$ne": True}, "deleted_at": None}):
+        await tasks.update_one({"_id": d["_id"]}, {"$set": {"overdue_notified": True}})
+        await _notify(d["owner_id"], "task_overdue", "Task overdue",
+                      f"\"{d.get('title', 'A task')}\" is overdue.", f"/task/{d['_id']}")
+
+
+async def _event_reminders() -> None:
+    """Fire event reminders when reminder_at passes; skip events already finished."""
+    now = now_utc()
+    async for d in events.find({"reminder_at": {"$ne": None, "$lte": now},
+                                "event_reminded": {"$ne": True}, "cancelled": {"$ne": True},
+                                "deleted_at": None}):
+        await events.update_one({"_id": d["_id"]}, {"$set": {"event_reminded": True}})
+        eff_end = d.get("end_at") or d.get("start_at")
+        if eff_end and eff_end < now:
+            continue  # event already past — don't remind
+        await _notify(d["owner_id"], "event_reminder", "Upcoming event",
+                      f"\"{d.get('title', 'Event')}\" is coming up.", f"/event/{d['_id']}")
+
+
 async def _tick() -> None:
     await _auto_approve()
     await _expire_files()
     await _remind()
+    await _overdue_tasks()
+    await _event_reminders()
 
 
 async def _loop() -> None:

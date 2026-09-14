@@ -41,6 +41,14 @@ async def _get_or_404(coll, user: User, item_id: str):
     return doc
 
 
+async def _with_project(doc: dict) -> dict:
+    d = _clean(doc)
+    if d.get("project_id"):
+        p = await projects.find_one({"_id": d["project_id"], "deleted_at": None})
+        d["project_name"] = p.get("name") if p else None
+    return d
+
+
 # ----------------------------- Projects -----------------------------
 @router.get("/projects")
 async def list_projects(user: User = Depends(current_user), archived: bool = False):
@@ -125,9 +133,14 @@ async def list_tasks(
     if project_id:
         q["project_id"] = project_id
     if overdue:
-        q["due_at"] = {"$lt": now_utc()}
-        q["status"] = {"$ne": "completed"}
+        q["due_at"] = {"$ne": None, "$lt": now_utc()}
+        q["status"] = {"$nin": ["completed", "cancelled"]}
     return [_clean(d) async for d in tasks.find(q).sort("due_at", 1)]
+
+
+@router.get("/tasks/{item_id}")
+async def get_task(item_id: str, user: User = Depends(current_user)):
+    return await _with_project(await _get_or_404(tasks, user, item_id))
 
 
 @router.post("/tasks")
@@ -156,6 +169,8 @@ async def update_task(item_id: str, body: dict, user: User = Depends(current_use
     for k in ("due_at", "reminder_at"):
         if k in body:
             updates[k] = parse_dt(body[k])
+    if "due_at" in body:
+        updates["overdue_notified"] = False  # re-arm overdue alert for the new due time
     if body.get("status") == "completed":
         updates["completed_at"] = now_utc()
     if body.get("status") in ("open", "in_progress"):
@@ -181,6 +196,11 @@ async def list_events(user: User = Depends(current_user), project_id: str | None
     return [_clean(d) async for d in events.find(q).sort("start_at", 1)]
 
 
+@router.get("/events/{item_id}")
+async def get_event(item_id: str, user: User = Depends(current_user)):
+    return await _with_project(await _get_or_404(events, user, item_id))
+
+
 @router.post("/events")
 async def create_event(body: dict, user: User = Depends(current_user)):
     start = parse_dt(body.get("start_at"))
@@ -201,12 +221,14 @@ async def update_event(item_id: str, body: dict, user: User = Depends(current_us
     prev = await _get_or_404(events, user, item_id)
     await record_revision("events", item_id, user.id, prev)
     updates: dict = {}
-    for k in ("title", "description", "project_id", "location", "participants", "recurrence"):
+    for k in ("title", "description", "project_id", "location", "participants", "recurrence", "cancelled"):
         if k in body:
             updates[k] = body[k]
     for k in ("start_at", "end_at", "reminder_at"):
         if k in body:
             updates[k] = parse_dt(body[k])
+    if "reminder_at" in body:
+        updates["event_reminded"] = False  # re-arm the reminder for the new time
     updates["updated_at"] = now_utc()
     await events.update_one({"_id": item_id}, {"$set": updates})
     return _clean(await events.find_one({"_id": item_id}))

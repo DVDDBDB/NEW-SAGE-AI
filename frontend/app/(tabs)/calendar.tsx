@@ -77,8 +77,14 @@ export default function Calendar() {
 
   const dayItems = (d: Dayjs) => byDay[d.format("YYYY-MM-DD")] ?? [];
 
+  const openItem = (it: Item) => {
+    if (it.type === "event") router.push(`/event/${it.id}`);
+    else if (it.type === "task") router.push(`/task/${it.id}`);
+    else router.push(`/edit-item?type=reminder&id=${it.id}`);
+  };
+
   const ItemRow = ({ it }: { it: Item }) => (
-    <Card key={it.id} testID={`cal-item-${it.id}`}>
+    <Card key={it.id} testID={`cal-item-${it.id}`} onPress={() => openItem(it)}>
       <View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}>
         <View style={[s.itemDot, { backgroundColor: (colors as any)[TYPE_META[it.type].color] }]} />
         <View style={s.timeCol}><Text style={s.time}>{fmtTime(it.at)}</Text></View>

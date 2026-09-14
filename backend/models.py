@@ -183,6 +183,7 @@ class Event(BaseDocument):
     recurrence: Optional[str] = None
     reminder_at: Optional[datetime] = None
     source: str = "manual"
+    cancelled: bool = False
 
 
 class Reminder(BaseDocument):

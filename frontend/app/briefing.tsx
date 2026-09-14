@@ -41,7 +41,7 @@ export default function Briefing() {
     return day.format("dddd, MMM D");
   }, [day]);
 
-  const openItem = (kind: "task" | "event", id: string) => router.push(`/edit-item?type=${kind}&id=${id}`);
+  const openItem = (kind: "task" | "event", id: string) => router.push(kind === "event" ? `/event/${id}` : `/task/${id}`);
 
   const Row = ({ item, kind }: { item: any; kind: "task" | "event"; }) => {
     const when = kind === "event" ? item.start_at : item.due_at;

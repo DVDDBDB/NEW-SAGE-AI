@@ -62,7 +62,7 @@ export default function Search() {
     }
   };
 
-  const openItem = (kind: "task" | "event", id: string) => router.push(`/edit-item?type=${kind}&id=${id}`);
+  const openItem = (kind: "task" | "event", id: string) => router.push(kind === "event" ? `/event/${id}` : `/task/${id}`);
 
   return (
     <View style={s.root}>

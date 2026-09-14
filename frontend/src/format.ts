@@ -33,6 +33,20 @@ export function remainingLabel(iso?: string | null): string {
   if (h > 0) return `${h}h ${m}m`;
   return `${m}m`;
 }
+
+// "Overdue by 2 hours" / "Overdue by 3 days". Empty if not past.
+export function overdueLabel(iso?: string | null): string {
+  if (!iso) return "";
+  const ms = Date.now() - new Date(iso).getTime();
+  if (ms <= 0) return "";
+  const mins = Math.floor(ms / 60000);
+  if (mins < 60) return `Overdue by ${Math.max(mins, 1)} minute${mins === 1 ? "" : "s"}`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `Overdue by ${hours} hour${hours === 1 ? "" : "s"}`;
+  const days = Math.floor(hours / 24);
+  return `Overdue by ${days} day${days === 1 ? "" : "s"}`;
+}
+
 export function calendarLabel(iso?: string | null): string {
   if (!iso) return "";
   return dayjs(iso).calendar(undefined, {

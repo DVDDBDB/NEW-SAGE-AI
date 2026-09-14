@@ -2,7 +2,7 @@
 meetings, documents, note actions, message composing, suggestions."""
 import base64
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -254,24 +254,90 @@ async def search(body: dict, user: User = Depends(current_user)):
 
 
 # ----------------------------- Daily Briefing -----------------------------
+_BILL_KW = ("bill", "payment", " pay ", "invoice", "recharge", "emi", "rent",
+            "subscription", "premium", "fees", "fee", "installment", "₹", "$", "rs ")
+
+
+def _overdue_by(due, now) -> str:
+    mins = int((now - due).total_seconds() // 60)
+    if mins < 60:
+        return f"{max(mins, 1)} min"
+    if mins < 1440:
+        return f"{mins // 60} hour" + ("s" if mins // 60 != 1 else "")
+    days = mins // 1440
+    return f"{days} day" + ("s" if days != 1 else "")
+
+
 @router.get("/ai/briefing")
-async def briefing(user: User = Depends(current_user)):
+async def briefing(offset: int = 0, user: User = Depends(current_user)):
     try:
         metric = await check_and_reserve(user, "daily_briefing")
     except Exception as e:
         raise _ai_error(e)
+
     now = now_utc()
-    day_end = now + timedelta(hours=24)
+    local_now = now + timedelta(minutes=offset)
+    day = local_now.date()
+    start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc) - timedelta(minutes=offset)
+    end = start + timedelta(days=1)
     scope = {"owner_id": user.id, "deleted_at": None}
-    todays_events = [{"title": d.get("title"), "start_at": str(d.get("start_at")), "location": d.get("location")}
-                     async for d in events.find({**scope, "start_at": {"$gte": now, "$lte": day_end}}).sort("start_at", 1)]
-    priority_tasks = [{"title": d.get("title"), "priority": d.get("priority"), "due_at": str(d.get("due_at"))}
-                      async for d in tasks.find({**scope, "status": {"$ne": "completed"},
-                                                 "priority": {"$in": ["high", "urgent"]}}).limit(10)]
-    overdue = await tasks.count_documents({**scope, "status": {"$ne": "completed"}, "due_at": {"$lt": now}})
+
+    def loc(dt):
+        return (dt + timedelta(minutes=offset)).strftime("%I:%M %p").lstrip("0") if dt else ""
+
+    todays_events, payments = [], []
+    async for d in events.find({**scope, "cancelled": {"$ne": True},
+                                "start_at": {"$gte": start, "$lt": end}}).sort("start_at", 1):
+        todays_events.append({"title": d.get("title"), "start": loc(d.get("start_at")),
+                              "location": d.get("location") or ""})
+
+    tasks_due = []
+    async for d in tasks.find({**scope, "status": {"$nin": ["completed", "cancelled"]},
+                               "due_at": {"$gte": now, "$lt": end}}).sort("due_at", 1):
+        tasks_due.append({"title": d.get("title"), "priority": d.get("priority"), "due": loc(d.get("due_at"))})
+        if any(k in (d.get("title") or "").lower() for k in _BILL_KW):
+            payments.append({"title": d.get("title"), "due": "Today", "overdue": False})
+
+    overdue = []
+    async for d in tasks.find({**scope, "status": {"$nin": ["completed", "cancelled"]},
+                               "due_at": {"$ne": None, "$lt": now}}).sort("due_at", 1):
+        overdue.append({"title": d.get("title"), "priority": d.get("priority"),
+                        "overdue_by": _overdue_by(d.get("due_at"), now)})
+        if any(k in (d.get("title") or "").lower() for k in _BILL_KW):
+            payments.append({"title": d.get("title"), "due": f"Overdue by {_overdue_by(d.get('due_at'), now)}", "overdue": True})
+
+    reminders_today = []
+    async for d in reminders.find({**scope, "done": {"$ne": True},
+                                   "remind_at": {"$gte": start, "$lt": end}}).sort("remind_at", 1):
+        reminders_today.append({"title": d.get("title"), "at": loc(d.get("remind_at"))})
+        if any(k in (d.get("title") or "").lower() for k in _BILL_KW):
+            payments.append({"title": d.get("title"), "due": "Today", "overdue": False})
+
+    shared = []
+    async for d in tasks.find({**scope, "source": "shared", "status": {"$nin": ["completed", "cancelled"]},
+                               "due_at": {"$gte": start, "$lt": end}}):
+        shared.append({"type": "task", "title": d.get("title")})
+    async for d in events.find({**scope, "source": "shared", "start_at": {"$gte": start, "$lt": end}}):
+        shared.append({"type": "event", "title": d.get("title")})
+
     pending = await reviews.count_documents({**scope, "status": {"$in": [RV_PENDING, RV_NEEDS_ATTENTION]}})
-    context = {"now": now.isoformat(), "events": todays_events, "priority_tasks": priority_tasks,
-               "overdue_count": overdue, "pending_reviews": pending}
+
+    has_anything = bool(todays_events or tasks_due or overdue or reminders_today or payments or shared or pending)
+    context = {
+        "date": day.isoformat(),
+        "greeting_name": user.name or "",
+        "events": todays_events,
+        "tasks_due": tasks_due,
+        "overdue": overdue,
+        "reminders": reminders_today,
+        "payments": payments,
+        "shared": shared,
+        "pending_reviews": pending,
+        "counts": {"events": len(todays_events), "tasks_due": len(tasks_due), "overdue": len(overdue)},
+    }
+    if not has_anything:
+        return {"briefing": "You have no scheduled tasks or events for today.", "context": context}
+
     try:
         text = await ai.daily_briefing(context)
     except Exception as e:

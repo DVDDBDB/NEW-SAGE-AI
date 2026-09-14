@@ -154,7 +154,7 @@ export default function Inbox() {
         ) : (
           <View style={{ gap: spacing.sm }}>
             {(notifications.data ?? []).map((n) => (
-              <Card key={n.id} testID={`notif-${n.id}`} onPress={() => !n.read && markRead.mutate(n.id)} style={!n.read ? { borderColor: colors.brandPrimary } : undefined}>
+              <Card key={n.id} testID={`notif-${n.id}`} onPress={() => { if (!n.read) markRead.mutate(n.id); const url = n.data?.action_url; if (url) router.push(url as any); }} style={!n.read ? { borderColor: colors.brandPrimary } : undefined}>
                 <View style={{ flexDirection: "row", gap: 10, alignItems: "flex-start" }}>
                   {!n.read ? <View style={s.unreadDot} /> : <View style={{ width: 8 }} />}
                   <View style={{ flex: 1 }}>

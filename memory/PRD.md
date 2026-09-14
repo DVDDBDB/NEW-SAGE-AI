@@ -121,3 +121,11 @@ Backend 14/14 tests PASS; frontend verified. (Google Contacts import deferred �
 ### Backlog / not yet built
 - Google Contacts import (backend OAuth + People API + Settings UI) — BLOCKED on user's Google OAuth Client ID & Secret (Web app client; redirect `${BACKEND}/api/oauth/google/callback`; scope contacts.readonly).
 - Google Calendar/Tasks two-way sync, email provider for forgot-password, shadow*→boxShadow cleanup.
+
+### Iteration 8 (2026-06 fork) — Task/Event detail nav · Briefing rewrite · Completed/Past/Overdue · Notifications
+Verified by testing agent (11/11 backend + frontend, zero bugs).
+- Task/Event detail: NEW /task/[id] & /event/[id] screens (all fields, Edit/Complete/Reopen/Delete, Project link → /project/[id], OVERDUE/Past/Cancelled badges). Backend GET /tasks/{id}, /events/{id}. Fixed reported bug: Home important task opened Projects → now opens the exact Task. Event cards everywhere (Home Next event, Calendar, Ask Sage, Briefing, Library) open the exact Event.
+- Generate Briefing: now collects the user's REAL local-day data (events, tasks due, overdue, reminders, bills/payments, shared, pending reviews) then Gemini formats a structured actionable briefing; empty day → "You have no scheduled tasks or events for today." (no AI call).
+- Completed tasks: leave Home/Active/Overdue instantly, move to Library→Tasks→Completed (completed_at stored), Reopen restores. Home ranking fixed (overdue→due-soon→priority; never completed/cancelled).
+- Past/Cancelled events: excluded from Home Next event & Upcoming; Library→Events has Upcoming/Today/Past/Cancelled filters; event Cancel/Reinstate.
+- Overdue: 'Overdue by X' on Home, Task Detail and Library; scheduler creates task_overdue (action_url /task/{id}) and event_reminder (action_url /event/{id}) notifications every 30s (idempotent via flags; re-armed on due/reminder change). Inbox notification tap opens the exact task/event.

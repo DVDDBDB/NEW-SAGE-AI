@@ -28,17 +28,46 @@ def _clean(doc: dict) -> dict:
     return doc
 
 
+_PRIO_RANK = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
+
+
 @router.get("/home")
 async def home(user: User = Depends(current_user)):
     now = now_utc()
     scope = {"owner_id": user.id, "deleted_at": None}
+
+    # Next event = earliest not-cancelled event that hasn't ended yet.
+    # Effective end = end_at if present, else start_at (no-end events are past after start).
     next_event_doc = await events.find_one(
-        {**scope, "start_at": {"$gte": now}}, sort=[("start_at", 1)])
-    important = [_clean(d) async for d in tasks.find(
-        {**scope, "status": {"$ne": "completed"}}).sort([("priority", -1), ("due_at", 1)]).limit(5)]
+        {**scope, "cancelled": {"$ne": True}, "$or": [
+            {"end_at": {"$ne": None, "$gte": now}},
+            {"end_at": None, "start_at": {"$gte": now}},
+        ]},
+        sort=[("start_at", 1)],
+    )
+
+    # Important tasks: incomplete, not cancelled. Rank by overdue → due-soon → priority.
+    active = [d async for d in tasks.find(
+        {**scope, "status": {"$nin": ["completed", "cancelled"]}})]
+
+    def _score(d: dict) -> tuple:
+        due = d.get("due_at")
+        is_overdue = bool(due and due < now)
+        due_ts = due.timestamp() if due else float("inf")
+        return (0 if is_overdue else 1, _PRIO_RANK.get(d.get("priority"), 2), due_ts)
+
+    active.sort(key=_score)
+    important = []
+    for d in active[:5]:
+        row = _clean(d)
+        due = d.get("due_at")
+        row["overdue"] = bool(due and due < now)
+        important.append(row)
+
     pending_reviews = await reviews.count_documents(
         {**scope, "status": {"$in": [RV_PENDING, RV_NEEDS_ATTENTION]}})
-    overdue = await tasks.count_documents({**scope, "status": {"$ne": "completed"}, "due_at": {"$lt": now}})
+    overdue = await tasks.count_documents(
+        {**scope, "status": {"$nin": ["completed", "cancelled"]}, "due_at": {"$ne": None, "$lt": now}})
     suggs = [_clean(d) async for d in suggestions.find(
         {"owner_id": user.id, "dismissed": False}).sort("created_at", -1).limit(5)]
     return {

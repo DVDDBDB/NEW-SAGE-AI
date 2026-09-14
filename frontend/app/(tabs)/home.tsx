@@ -171,7 +171,7 @@ export default function Home() {
         <View style={{ marginTop: spacing.xl }}>
           <SectionTitle title="Next event" actionLabel="Calendar" onAction={() => router.push("/(tabs)/calendar")} />
           {data?.next_event ? (
-            <Card testID="home-next-event">
+            <Card testID="home-next-event" onPress={() => router.push(`/event/${data.next_event.id}`)}>
               <Text style={s.eventTitle}>{data.next_event.title}</Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}>
                 <Icon name="time-outline" size={14} color={colors.muted} />
@@ -195,10 +195,11 @@ export default function Home() {
           {data && data.important_tasks.length > 0 ? (
             <View style={{ gap: spacing.sm }}>
               {data.important_tasks.map((t) => (
-                <Card key={t.id} testID={`home-task-${t.id}`} onPress={() => router.push("/(tabs)/projects")}>
+                <Card key={t.id} testID={`home-task-${t.id}`} onPress={() => router.push(`/task/${t.id}`)}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                     <View style={[s.dot, { backgroundColor: priorityColor(t.priority, colors) }]} />
                     <Text style={s.taskTitle} numberOfLines={1}>{t.title}</Text>
+                    {t.overdue ? <Badge label="Overdue" tone="error" /> : null}
                     <Badge label={t.priority} tone={t.priority === "urgent" || t.priority === "high" ? "warning" : "neutral"} />
                   </View>
                 </Card>
